@@ -57,3 +57,21 @@ class Scanner:
             playbook = Playbook(symbol=symbol, data=playbook_data)
             self._playbook_repo.store(playbook)
 
+
+    def run_continuous(self, interval_seconds: int = 5) -> None:
+        """
+        Run scanner continuously at specified intervals.
+
+        Args:
+            interval_seconds: Time between iterations in seconds
+        """
+        import time
+
+        print(f"🚀 Starting scanner (interval: {interval_seconds}s)")
+
+        try:
+            while True:
+                self.run()
+                time.sleep(interval_seconds)
+        except KeyboardInterrupt:
+            print("\n⏹️  Stopping scanner...")
