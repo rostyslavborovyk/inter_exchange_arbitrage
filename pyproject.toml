@@ -1,0 +1,19 @@
+[project]
+name = "arbitrage-mk3"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "rostyslav", email = "rostmoguchiy@gmail.com" }
+]
+requires-python = ">=3.13"
+dependencies = [
+    "cctx>=1.0.0",
+]
+
+[project.scripts]
+arbitrage-mk3 = "arbitrage_mk3:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
