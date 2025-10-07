@@ -9,12 +9,12 @@ from arbitrage_mk3.repository import PlaybookRepository
 class Scanner:
     """Scans exchanges for arbitrage opportunities and stores playbooks."""
 
-    def __init__(self, symbols: list[str]):
+    def __init__(self, symbols: list[str], playbook_repo: PlaybookRepository):
         self._symbols = symbols
         self._htx_exchange = CustomHTX()
         self._bybit_exchange = CustomBYBIT()
 
-        self._playbook_repo = PlaybookRepository()
+        self._playbook_repo = playbook_repo
 
         self._prewarm()
 
