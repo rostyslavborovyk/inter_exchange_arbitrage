@@ -67,11 +67,13 @@ class Scanner:
         """
         import time
 
-        print(f"🚀 Starting scanner (interval: {interval_seconds}s)")
+        print(f"📡 [Scanner] Started (interval: {interval_seconds}s)")
 
         try:
             while True:
+                print(f"📡 [Scanner] Fetching order books for {', '.join(self._symbols)}...")
                 self.run()
+                print(f"✅ [Scanner] Order books updated in Redis")
                 time.sleep(interval_seconds)
         except KeyboardInterrupt:
-            print("\n⏹️  Stopping scanner...")
+            print("\n⏹️  [Scanner] Stopped")

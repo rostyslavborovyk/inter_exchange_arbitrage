@@ -33,8 +33,8 @@ class Strategist:
     def __init__(
         self,
         playbook_repo: PlaybookRepository,
-        min_spread_threshold: float = 0.5,
-        min_volume_usdt: float = 100.0,
+        min_spread_threshold: float = 0.0,
+        min_volume_usdt: float = 10.0,
     ):
         """
         Initialize the strategist.
@@ -157,7 +157,10 @@ class Strategist:
                 # Log the opportunity if profitable
                 if strategy.is_profitable and strategy.opportunity:
                     opp = strategy.opportunity
-                    print(f"🎯 PROFITABLE OPPORTUNITY FOUND!")
+                    print()
+                    print("=" * 70)
+                    print("🎯 [Strategist] PROFITABLE OPPORTUNITY FOUND!")
+                    print("=" * 70)
                     print(f"   Symbol: {opp.symbol}")
                     print(f"   Direction: {opp.direction}")
                     print(f"   Buy Price: ${opp.buy_price:.6f}")
@@ -165,10 +168,11 @@ class Strategist:
                     print(f"   Spread: {opp.spread_percent:.2f}%")
                     print(f"   Max Profit: ${opp.max_profit_usdt:.2f} USDT")
                     print(f"   Available Volume: {min(opp.buy_volume, opp.sell_volume):.2f}")
+                    print("=" * 70)
                     print()
 
         if not any(strategy.is_profitable for _, strategy in results):
-            print("ℹ️  No profitable arbitrage opportunities found at this time.")
+            print("ℹ️  [Strategist] No profitable opportunities at this time.")
 
         return results
 
@@ -181,14 +185,14 @@ class Strategist:
         """
         import time
 
-        print(f"🚀 Starting continuous strategy analysis (interval: {interval_seconds}s)")
+        print(f"🔍 [Strategist] Started (interval: {interval_seconds}s)")
         print(f"   Min spread threshold: {self._min_spread_threshold}%")
         print(f"   Min volume: ${self._min_volume_usdt} USDT")
-        print()
 
         try:
             while True:
+                print(f"🔍 [Strategist] Analyzing playbooks...")
                 self.run()
                 time.sleep(interval_seconds)
         except KeyboardInterrupt:
-            print("\n⏹️  Stopping strategist...")
+            print("\n⏹️  [Strategist] Stopped")
