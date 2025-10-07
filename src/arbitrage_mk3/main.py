@@ -12,7 +12,7 @@ def main():
     strategist = Strategist(playbook_repo)
 
     scanner.run()
-    strategist._run_iteration()
+    strategist.run()
 
 
 if __name__ == "__main__":

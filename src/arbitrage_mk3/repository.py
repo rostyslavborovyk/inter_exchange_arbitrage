@@ -1,4 +1,5 @@
 """Repository for storing and retrieving playbooks in Redis."""
+import dataclasses
 import datetime
 import json
 
@@ -16,6 +17,14 @@ class PlaybookRepository:
 
     def _serialize_playbook(self, playbook: Playbook) -> str:
         """Serialize a Playbook object to JSON string."""
+        # Convert strategy to dict if it's a dataclass
+        strategy_dict = None
+        if playbook.strategy is not None:
+            if dataclasses.is_dataclass(playbook.strategy):
+                strategy_dict = dataclasses.asdict(playbook.strategy)
+            else:
+                strategy_dict = playbook.strategy
+
         data = {
             "symbol": playbook.symbol,
             "data": {
@@ -24,7 +33,7 @@ class PlaybookRepository:
                 "created_at": playbook.data.created_at.isoformat(),
                 "updated_at": playbook.data.updated_at.isoformat(),
             },
-            "strategy": playbook.strategy,
+            "strategy": strategy_dict,
         }
         return json.dumps(data)
 
