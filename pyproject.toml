@@ -15,7 +15,7 @@ dependencies = [
 ]
 
 [project.scripts]
-arbitrage-mk3 = "arbitrage_mk3:run"
+arbitrage-mk3 = "arbitrage_mk3:main"
 
 [build-system]
 requires = ["hatchling"]

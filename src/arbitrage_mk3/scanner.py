@@ -1,0 +1,59 @@
+"""Scanner for monitoring arbitrage opportunities."""
+import datetime
+
+from arbitrage_mk3.exchanges import CustomBYBIT, CustomHTX
+from arbitrage_mk3.models import OrderBookCollection, Playbook, PlaybookData
+from arbitrage_mk3.repository import PlaybookRepository
+
+
+class Scanner:
+    """Scans exchanges for arbitrage opportunities and stores playbooks."""
+
+    def __init__(self, symbols: list[str]):
+        self._symbols = symbols
+        self._htx_exchange = CustomHTX()
+        self._bybit_exchange = CustomBYBIT()
+
+        self._playbook_repo = PlaybookRepository()
+
+        self._prewarm()
+
+    def _prewarm(self) -> None:
+        """Prewarm the exchanges by fetching initial order books."""
+        for symbol in self._symbols:
+            self._htx_exchange.fetch_order_book(f"{symbol}/USDT", 5)
+            self._bybit_exchange.fetch_order_book(f"{symbol}/USDC", 5)
+
+    def fetch_order_books(self) -> OrderBookCollection:
+        """
+        Fetches order books from self._symbols from htx and bybit exchanges.
+        Returns OrderBookCollection.
+        """
+        htx_order_books = {}
+        bybit_order_books = {}
+
+        for symbol in self._symbols:
+            htx_order_books[symbol] = self._htx_exchange.fetch_order_book(f"{symbol}/USDT", 5)
+            bybit_order_books[symbol] = self._bybit_exchange.fetch_order_book(f"{symbol}/USDC", 5)
+
+        return OrderBookCollection(htx=htx_order_books, bybit=bybit_order_books)
+
+    def run(self) -> None:
+        """
+        Fetches the order books from exchanges and stores them as playbooks in redis.
+        """
+        order_books = self.fetch_order_books()
+
+        now = datetime.datetime.now()
+
+        for symbol in self._symbols:
+            playbook_data = PlaybookData(
+                htx=order_books.htx[symbol],
+                bybit=order_books.bybit[symbol],
+                created_at=now,
+                updated_at=now
+            )
+
+            playbook = Playbook(symbol=symbol, data=playbook_data)
+            self._playbook_repo.store(playbook)
+
