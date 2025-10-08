@@ -11,7 +11,7 @@ from arbitrage_mk3.models import (
 from arbitrage_mk3.repository import PlaybookRepository
 from arbitrage_mk3.scanner import Scanner
 from arbitrage_mk3.strategist import (
-    AnalyzedPlaybookStrategy,
+    PlaybookStrategy,
     ArbitrageOpportunity,
     Strategist,
 )
@@ -25,7 +25,7 @@ __all__ = [
     "Playbook",
     "PlaybookData",
     "PlaybookStrategy",
-    "AnalyzedPlaybookStrategy",
+    "PlaybookStrategy",
     "ArbitrageOpportunity",
     "OrderBookCollection",
 ]

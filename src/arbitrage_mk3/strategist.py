@@ -1,30 +1,6 @@
 """Strategist for analyzing arbitrage opportunities."""
-import dataclasses
-from typing import Literal
-
-from arbitrage_mk3.models import Playbook, PlaybookStrategy
+from arbitrage_mk3.models import Playbook, PlaybookStrategy, ArbitrageOpportunity, ArbitrageOpportunityDirection
 from arbitrage_mk3.repository import PlaybookRepository
-
-
-@dataclasses.dataclass
-class ArbitrageOpportunity:
-    """Represents an arbitrage opportunity between exchanges."""
-    symbol: str
-    direction: Literal["htx_to_bybit", "bybit_to_htx"]
-    buy_price: float
-    sell_price: float
-    spread_percent: float
-    buy_volume: float
-    sell_volume: float
-    max_profit_usdt: float
-
-
-@dataclasses.dataclass
-class AnalyzedPlaybookStrategy(PlaybookStrategy):
-    """Enhanced strategy with arbitrage analysis results."""
-    is_profitable: bool
-    min_spread_threshold: float
-    opportunity: ArbitrageOpportunity | None = None
 
 
 class Strategist:
@@ -48,7 +24,7 @@ class Strategist:
         self._min_spread_threshold = min_spread_threshold
         self._min_volume_usdt = min_volume_usdt
 
-    def _analyze_playbook(self, playbook: Playbook) -> AnalyzedPlaybookStrategy:
+    def _analyze_playbook(self, playbook: Playbook) -> PlaybookStrategy:
         """
         Analyze a playbook for arbitrage opportunities.
 
@@ -83,7 +59,10 @@ class Strategist:
             opportunities.append(
                 ArbitrageOpportunity(
                     symbol=playbook.symbol,
-                    direction="htx_to_bybit",
+                    direction=ArbitrageOpportunityDirection(
+                        from_exchange="htx",
+                        to_exchange="bybit",
+                    ),
                     buy_price=htx_best_ask,
                     sell_price=bybit_best_bid,
                     spread_percent=spread_percent,
@@ -102,7 +81,10 @@ class Strategist:
             opportunities.append(
                 ArbitrageOpportunity(
                     symbol=playbook.symbol,
-                    direction="bybit_to_htx",
+                    direction=ArbitrageOpportunityDirection(
+                        from_exchange="bybit",
+                        to_exchange="htx",
+                    ),
                     buy_price=bybit_best_ask,
                     sell_price=htx_best_bid,
                     spread_percent=spread_percent,
@@ -127,13 +109,13 @@ class Strategist:
                 and best_opportunity.max_profit_usdt >= self._min_volume_usdt
             )
 
-        return AnalyzedPlaybookStrategy(
+        return PlaybookStrategy(
             opportunity=best_opportunity,
             is_profitable=is_profitable,
             min_spread_threshold=self._min_spread_threshold,
         )
 
-    def run(self) -> list[tuple[str, AnalyzedPlaybookStrategy]]:
+    def run(self) -> list[tuple[str, PlaybookStrategy]]:
         """
         Run one iteration of strategy analysis on all stored playbooks.
 
@@ -160,16 +142,7 @@ class Strategist:
                     print()
                     print("=" * 70)
                     print("🎯 [Strategist] PROFITABLE OPPORTUNITY FOUND!")
-                    print("=" * 70)
-                    print(f"   Symbol: {opp.symbol}")
-                    print(f"   Direction: {opp.direction}")
-                    print(f"   Buy Price: ${opp.buy_price:.6f}")
-                    print(f"   Sell Price: ${opp.sell_price:.6f}")
-                    print(f"   Spread: {opp.spread_percent:.2f}%")
-                    print(f"   Max Profit: ${opp.max_profit_usdt:.2f} USDT")
-                    print(f"   Available Volume: {min(opp.buy_volume, opp.sell_volume):.2f}")
-                    print("=" * 70)
-                    print()
+                    print(opp)
 
         if not any(strategy.is_profitable for _, strategy in results):
             print("ℹ️  [Strategist] No profitable opportunities at this time.")

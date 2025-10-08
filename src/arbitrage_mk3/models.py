@@ -1,6 +1,8 @@
 """Data models and types for the arbitrage system."""
 import dataclasses
 import datetime
+import enum
+from typing import Literal
 
 from ccxt.base.types import OrderBook
 
@@ -24,9 +26,30 @@ class PlaybookData:
 
 
 @dataclasses.dataclass
+class ArbitrageOpportunityDirection:
+    from_exchange: str
+    to_exchange: str
+
+
+@dataclasses.dataclass
+class ArbitrageOpportunity:
+    """Represents an arbitrage opportunity between exchanges."""
+    symbol: str
+    direction: ArbitrageOpportunityDirection
+    buy_price: float
+    sell_price: float
+    spread_percent: float
+    buy_volume: float
+    sell_volume: float
+    max_profit_usdt: float
+
+
+@dataclasses.dataclass
 class PlaybookStrategy:
     """Strategy configuration for a playbook."""
-    pass
+    is_profitable: bool
+    min_spread_threshold: float
+    opportunity: ArbitrageOpportunity | None = None
 
 
 @dataclasses.dataclass
@@ -35,4 +58,3 @@ class Playbook:
     symbol: str
     data: PlaybookData
     strategy: PlaybookStrategy | None = None
-
