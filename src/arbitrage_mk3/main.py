@@ -2,7 +2,6 @@
 import signal
 import sys
 import threading
-import time
 
 from arbitrage_mk3.repository import PlaybookRepository
 from arbitrage_mk3.scanner import Scanner
@@ -12,9 +11,9 @@ from arbitrage_mk3.strategist import Strategist
 def main(
     symbols: list[str] | None = None,
     scan_interval: int = 5,
-    strategy_interval: int = 10,
-    min_spread_threshold: float = 0.5,
-    min_volume_usdt: float = 100.0,
+    strategy_interval: int = 5,
+    min_spread_threshold: float = 0,
+    min_volume_usdt: float = 0.1,
 ):
     """
     Run the arbitrage scanner and strategist in parallel threads.
@@ -27,7 +26,20 @@ def main(
         min_volume_usdt: Minimum volume in USDT (default: $100)
     """
     if symbols is None:
-        symbols = ["XION"]
+        symbols = [
+            "TON",
+            "TRUMP",
+            "UNI",
+            "VIRTUAL",
+            "WIF",
+            "WLD",
+            "XION",
+            "XLM",
+            "XPL",
+            "XRP",
+            "ZIG",
+            # "ETH"
+        ]
 
     print("=" * 70)
     print("🚀 ARBITRAGE MK3 - Parallel Scanner & Strategist")

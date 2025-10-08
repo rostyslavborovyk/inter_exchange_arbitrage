@@ -22,9 +22,9 @@ class ArbitrageOpportunity:
 @dataclasses.dataclass
 class AnalyzedPlaybookStrategy(PlaybookStrategy):
     """Enhanced strategy with arbitrage analysis results."""
+    is_profitable: bool
+    min_spread_threshold: float
     opportunity: ArbitrageOpportunity | None = None
-    is_profitable: bool = False
-    min_spread_threshold: float = 0.5  # Minimum spread % to consider profitable
 
 
 class Strategist:

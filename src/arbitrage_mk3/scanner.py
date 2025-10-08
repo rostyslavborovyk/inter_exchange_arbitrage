@@ -73,7 +73,6 @@ class Scanner:
             while True:
                 print(f"📡 [Scanner] Fetching order books for {', '.join(self._symbols)}...")
                 self.run()
-                print(f"✅ [Scanner] Order books updated in Redis")
                 time.sleep(interval_seconds)
         except KeyboardInterrupt:
             print("\n⏹️  [Scanner] Stopped")
