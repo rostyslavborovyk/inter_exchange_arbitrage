@@ -2,10 +2,23 @@
 import dataclasses
 import datetime
 import enum
-from typing import Literal
 
 from ccxt.base.types import OrderBook
 
+
+class ActionType(str, enum.Enum):
+    """Type of action to execute."""
+    ENTER_LONG = "ENTER_LONG"
+    ENTER_SHORT = "ENTER_SHORT"
+    EXIT_LONG = "EXIT_LONG"
+    EXIT_SHORT = "EXIT_SHORT"
+    WAIT_FOR_SPREAD = "WAIT_FOR_SPREAD"
+
+
+class OrderSide(str, enum.Enum):
+    """Order side."""
+    BUY = "BUY"
+    SELL = "SELL"
 
 @dataclasses.dataclass
 class OrderBookCollection:
@@ -45,11 +58,44 @@ class ArbitrageOpportunity:
 
 
 @dataclasses.dataclass
+class Action:
+    """Single action to execute."""
+    action_type: ActionType
+    exchange: str
+    symbol: str
+    side: OrderSide | None = None
+    amount: float | None = None
+    price: float | None = None
+    target_spread_percent: float | None = None  # For WAIT_FOR_SPREAD actions
+    description: str = ""
+
+
+@dataclasses.dataclass
+class Stage:
+    """Execution stage containing parallel actions."""
+    stage_number: int
+    name: str
+    actions: list[Action]
+    description: str = ""
+
+
+@dataclasses.dataclass
+class ExecutionInstructions:
+    """Complete execution instructions for a strategy."""
+    stages: list[Stage]
+    total_capital_required: float
+    expected_profit: float
+    risk_level: str = "medium"
+    notes: str = ""
+
+
+@dataclasses.dataclass
 class PlaybookStrategy:
     """Strategy configuration for a playbook."""
     is_profitable: bool
     min_spread_threshold: float
     opportunity: ArbitrageOpportunity | None = None
+    execution_instructions: ExecutionInstructions | None = None
 
 
 @dataclasses.dataclass
