@@ -1,6 +1,7 @@
 """
 Arbitrage MK3 - Cryptocurrency arbitrage trading bot.
 """
+from arbitrage_mk3.engine import Engine
 from arbitrage_mk3.main import main
 from arbitrage_mk3.models import (
     Action,
@@ -8,6 +9,7 @@ from arbitrage_mk3.models import (
     ArbitrageOpportunity,
     ArbitrageOpportunityDirection,
     ExecutionInstructions,
+    ExecutionStatus,
     OrderBookCollection,
     OrderSide,
     Playbook,
@@ -24,6 +26,7 @@ __all__ = [
     "main",
     "Scanner",
     "Strategist",
+    "Engine",
     "PlaybookRepository",
     "Playbook",
     "PlaybookData",
@@ -35,5 +38,6 @@ __all__ = [
     "ActionType",
     "Stage",
     "ExecutionInstructions",
+    "ExecutionStatus",
     "OrderSide",
 ]

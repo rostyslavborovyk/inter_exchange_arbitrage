@@ -26,6 +26,7 @@ class PlaybookRepository:
                 strategy_dict = playbook.strategy
 
         data = {
+            "id": playbook.id,
             "symbol": playbook.symbol,
             "data": {
                 "htx": playbook.data.htx,
@@ -47,6 +48,7 @@ class PlaybookRepository:
             updated_at=datetime.datetime.fromisoformat(data["data"]["updated_at"]),
         )
         return Playbook(
+            id=data["id"],
             symbol=data["symbol"],
             data=playbook_data,
             strategy=data.get("strategy"),

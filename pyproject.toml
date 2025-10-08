@@ -12,6 +12,7 @@ dependencies = [
     "python-dotenv>=1.0.0",
     "asyncio>=3.4.3",
     "redis>=5.0.0",
+    "pytest>=8.4.2",
 ]
 
 [project.scripts]

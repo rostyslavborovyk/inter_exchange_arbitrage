@@ -1,5 +1,6 @@
 """Scanner for monitoring arbitrage opportunities."""
 import datetime
+import uuid
 
 from arbitrage_mk3.exchanges import CustomBYBIT, CustomHTX
 from arbitrage_mk3.models import OrderBookCollection, Playbook, PlaybookData
@@ -62,6 +63,7 @@ class Scanner:
                 
                 # Keep the existing strategy if present
                 playbook = Playbook(
+                    id=existing_playbook.id,
                     symbol=symbol,
                     data=playbook_data,
                     strategy=existing_playbook.strategy  # Preserve existing strategy
@@ -75,7 +77,7 @@ class Scanner:
                     updated_at=now
                 )
                 
-                playbook = Playbook(symbol=symbol, data=playbook_data)
+                playbook = Playbook(id=str(uuid.uuid4()), symbol=symbol, data=playbook_data)
             
             self._playbook_repo.store(playbook)
 

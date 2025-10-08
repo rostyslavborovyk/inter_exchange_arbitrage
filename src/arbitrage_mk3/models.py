@@ -20,6 +20,18 @@ class OrderSide(str, enum.Enum):
     BUY = "BUY"
     SELL = "SELL"
 
+
+class ExecutionStatus(str, enum.Enum):
+    """Execution status of a playbook."""
+    IDLE = "IDLE"  # Not being executed
+    LOCKED = "LOCKED"  # Being executed
+    COMPLETED = "COMPLETED"  # Execution finished
+    FAILED = "FAILED"  # Execution failed
+    STAGE_1 = "STAGE_1"  # Executing stage 1
+    STAGE_2 = "STAGE_2"  # Executing stage 2
+    STAGE_3 = "STAGE_3"  # Executing stage 3
+
+
 @dataclasses.dataclass
 class OrderBookCollection:
     """Collection of order books from different exchanges."""
@@ -101,6 +113,11 @@ class PlaybookStrategy:
 @dataclasses.dataclass
 class Playbook:
     """A playbook combining symbol, data, and optional strategy."""
+    id: str
     symbol: str
     data: PlaybookData
     strategy: PlaybookStrategy | None = None
+    execution_status: ExecutionStatus = ExecutionStatus.IDLE
+    execution_started_at: datetime.datetime | None = None
+    execution_completed_at: datetime.datetime | None = None
+    execution_error: str | None = None
