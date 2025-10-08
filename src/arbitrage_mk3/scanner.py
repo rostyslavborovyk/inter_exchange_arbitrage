@@ -41,20 +41,42 @@ class Scanner:
     def run(self) -> None:
         """
         Fetches the order books from exchanges and stores them as playbooks in redis.
+        If a playbook already exists, preserves created_at and strategy, only updates order books and updated_at.
         """
         order_books = self.fetch_order_books()
 
         now = datetime.datetime.now()
 
         for symbol in self._symbols:
-            playbook_data = PlaybookData(
-                htx=order_books.htx[symbol],
-                bybit=order_books.bybit[symbol],
-                created_at=now,
-                updated_at=now
-            )
-
-            playbook = Playbook(symbol=symbol, data=playbook_data)
+            # Check if playbook already exists
+            existing_playbook = self._playbook_repo.get(symbol)
+            
+            if existing_playbook:
+                # Preserve created_at and strategy from existing playbook
+                playbook_data = PlaybookData(
+                    htx=order_books.htx[symbol],
+                    bybit=order_books.bybit[symbol],
+                    created_at=existing_playbook.data.created_at,  # Preserve original
+                    updated_at=now  # Update to current time
+                )
+                
+                # Keep the existing strategy if present
+                playbook = Playbook(
+                    symbol=symbol,
+                    data=playbook_data,
+                    strategy=existing_playbook.strategy  # Preserve existing strategy
+                )
+            else:
+                # New playbook - set both timestamps to now
+                playbook_data = PlaybookData(
+                    htx=order_books.htx[symbol],
+                    bybit=order_books.bybit[symbol],
+                    created_at=now,
+                    updated_at=now
+                )
+                
+                playbook = Playbook(symbol=symbol, data=playbook_data)
+            
             self._playbook_repo.store(playbook)
 
 

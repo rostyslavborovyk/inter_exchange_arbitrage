@@ -1,0 +1,203 @@
+{
+  "symbol": "XION",
+  "data": {
+    "htx": {
+      "symbol": "XION/USDT",
+      "bids": [
+        [
+          0.8383,
+          295.3826
+        ],
+        [
+          0.836,
+          13.2
+        ],
+        [
+          0.8359,
+          59.0
+        ],
+        [
+          0.8352,
+          13.2
+        ],
+        [
+          0.8344,
+          13.2
+        ]
+      ],
+      "asks": [
+        [
+          0.8384,
+          13.2
+        ],
+        [
+          0.8392,
+          13.2
+        ],
+        [
+          0.8395,
+          23.8
+        ],
+        [
+          0.8396,
+          39.8
+        ],
+        [
+          0.84,
+          13.1
+        ]
+      ],
+      "timestamp": 1759943408648,
+      "datetime": "2025-10-08T17:10:08.648Z",
+      "nonce": 148471025
+    },
+    "bybit": {
+      "symbol": "XION/USDC",
+      "bids": [
+        [
+          0.8287,
+          1051.0
+        ],
+        [
+          0.8263,
+          831.8
+        ],
+        [
+          0.8241,
+          864.4
+        ],
+        [
+          0.8118,
+          107.5
+        ],
+        [
+          0.801,
+          11.4
+        ]
+      ],
+      "asks": [
+        [
+          0.8288,
+          35.7
+        ],
+        [
+          0.8431,
+          15.0
+        ],
+        [
+          0.8441,
+          38.1
+        ],
+        [
+          0.8454,
+          33.6
+        ],
+        [
+          0.847,
+          120.8
+        ]
+      ],
+      "timestamp": 1759943409090,
+      "datetime": "2025-10-08T17:10:09.090Z",
+      "nonce": null
+    },
+    "created_at": "2025-10-08T20:04:03.857433",
+    "updated_at": "2025-10-08T20:10:14.578912"
+  },
+  "strategy": {
+    "is_profitable": true,
+    "min_spread_threshold": 0,
+    "opportunity": {
+      "symbol": "XION",
+      "direction": {
+        "from_exchange": "bybit",
+        "to_exchange": "htx"
+      },
+      "buy_price": 0.8288,
+      "sell_price": 0.8383,
+      "spread_percent": 1.146235521235529,
+      "buy_volume": 35.7,
+      "sell_volume": 295.3826,
+      "max_profit_usdt": 0.3391500000000023
+    },
+    "execution_instructions": {
+      "stages": [
+        {
+          "stage_number": 1,
+          "name": "Enter Positions",
+          "actions": [
+            {
+              "action_type": "ENTER_LONG",
+              "exchange": "bybit",
+              "symbol": "XION",
+              "side": "BUY",
+              "amount": 35.7,
+              "price": 0.8288,
+              "target_spread_percent": null,
+              "description": "Enter LONG position on bybit: BUY 35.7000 XION @ $0.828800"
+            },
+            {
+              "action_type": "ENTER_SHORT",
+              "exchange": "htx",
+              "symbol": "XION",
+              "side": "SELL",
+              "amount": 35.7,
+              "price": 0.8383,
+              "target_spread_percent": null,
+              "description": "Enter SHORT position on htx: SELL 35.7000 XION @ $0.838300"
+            }
+          ],
+          "description": "Open LONG on bybit and SHORT on htx simultaneously"
+        },
+        {
+          "stage_number": 2,
+          "name": "Wait for Convergence",
+          "actions": [
+            {
+              "action_type": "WAIT_FOR_SPREAD",
+              "exchange": "both",
+              "symbol": "XION",
+              "side": null,
+              "amount": null,
+              "price": null,
+              "target_spread_percent": 0.3438706563706587,
+              "description": "Monitor spread until it narrows to \u22640.34% (currently 1.15%)"
+            }
+          ],
+          "description": "Wait until the spread narrows from 1.15% to \u22640.34%"
+        },
+        {
+          "stage_number": 3,
+          "name": "Exit Positions",
+          "actions": [
+            {
+              "action_type": "EXIT_LONG",
+              "exchange": "bybit",
+              "symbol": "XION",
+              "side": "SELL",
+              "amount": 35.7,
+              "price": null,
+              "target_spread_percent": null,
+              "description": "Exit LONG position on bybit: SELL 35.7000 XION"
+            },
+            {
+              "action_type": "EXIT_SHORT",
+              "exchange": "htx",
+              "symbol": "XION",
+              "side": "BUY",
+              "amount": 35.7,
+              "price": null,
+              "target_spread_percent": null,
+              "description": "Exit SHORT position on htx: BUY 35.7000 XION"
+            }
+          ],
+          "description": "Close both positions simultaneously to lock in profit"
+        }
+      ],
+      "total_capital_required": 59.51547000000001,
+      "expected_profit": 0.3391500000000023,
+      "risk_level": "low",
+      "notes": "Arbitrage opportunity: XION\nDirection: bybit \u2192 htx\nEntry spread: 1.15%\nExpected profit: $0.34 USDT\nCapital required: $59.52 USDT\nROI: 0.57%"
+    }
+  }
+}
