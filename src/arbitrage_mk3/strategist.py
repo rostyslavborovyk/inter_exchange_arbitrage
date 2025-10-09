@@ -1,4 +1,5 @@
 """Strategist for analyzing arbitrage opportunities."""
+from arbitrage_mk3.config import settings
 from arbitrage_mk3.models import (
     Action,
     ActionType,
@@ -48,15 +49,15 @@ class Strategist:
         bybit_ob = playbook.data.bybit
 
         # Get best bid (highest buy price) and ask (lowest sell price) from each exchange
-        htx_best_bid = htx_ob["bids"][0][0] if htx_ob["bids"] else 0
-        htx_best_ask = htx_ob["asks"][0][0] if htx_ob["asks"] else float("inf")
-        htx_bid_volume = htx_ob["bids"][0][1] if htx_ob["bids"] else 0
-        htx_ask_volume = htx_ob["asks"][0][1] if htx_ob["asks"] else 0
+        htx_best_bid = htx_ob.bids[0][0] if htx_ob.bids else 0
+        htx_best_ask = htx_ob.asks[0][0] if htx_ob.asks else float("inf")
+        htx_bid_volume = htx_ob.bids[0][1] if htx_ob.bids else 0
+        htx_ask_volume = htx_ob.asks[0][1] if htx_ob.asks else 0
 
-        bybit_best_bid = bybit_ob["bids"][0][0] if bybit_ob["bids"] else 0
-        bybit_best_ask = bybit_ob["asks"][0][0] if bybit_ob["asks"] else float("inf")
-        bybit_bid_volume = bybit_ob["bids"][0][1] if bybit_ob["bids"] else 0
-        bybit_ask_volume = bybit_ob["asks"][0][1] if bybit_ob["asks"] else 0
+        bybit_best_bid = bybit_ob.bids[0][0] if bybit_ob.bids else 0
+        bybit_best_ask = bybit_ob.asks[0][0] if bybit_ob.asks else float("inf")
+        bybit_bid_volume = bybit_ob.bids[0][1] if bybit_ob.bids else 0
+        bybit_ask_volume = bybit_ob.asks[0][1] if bybit_ob.asks else 0
 
         opportunities = []
 
@@ -340,7 +341,7 @@ class Strategist:
 
         return results
 
-    def run_continuous(self, interval_seconds: int = 5) -> None:
+    def run_continuous(self) -> None:
         """
         Run strategy analysis continuously at specified intervals.
 
@@ -349,7 +350,7 @@ class Strategist:
         """
         import time
 
-        print(f"🔍 [Strategist] Started (interval: {interval_seconds}s)")
+        print(f"🔍 [Strategist] Started (interval: {settings.STRATEGIST_SCAN_INTERVAL}s)")
         print(f"   Min spread threshold: {self._min_spread_threshold}%")
         print(f"   Min volume: ${self._min_volume_usdt} USDT")
 
@@ -357,6 +358,6 @@ class Strategist:
             while True:
                 print(f"🔍 [Strategist] Analyzing playbooks...")
                 self.run()
-                time.sleep(interval_seconds)
+                time.sleep(settings.STRATEGIST_SCAN_INTERVAL)
         except KeyboardInterrupt:
             print("\n⏹️  [Strategist] Stopped")

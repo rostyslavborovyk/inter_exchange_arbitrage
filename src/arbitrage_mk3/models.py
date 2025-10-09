@@ -1,9 +1,8 @@
 """Data models and types for the arbitrage system."""
-import dataclasses
 import datetime
 import enum
 
-from ccxt.base.types import OrderBook
+from pydantic import BaseModel
 
 
 class ActionType(str, enum.Enum):
@@ -32,32 +31,42 @@ class ExecutionStatus(str, enum.Enum):
     STAGE_3 = "STAGE_3"  # Executing stage 3
 
 
-@dataclasses.dataclass
-class OrderBookCollection:
+class OrderBook(BaseModel):
+    asks: list[list[float]]
+    bids: list[list[float]]
+    datetime: str | None
+    timestamp: int | None
+    nonce: int | None
+    symbol: str
+
+
+class OrderBookCollection(BaseModel):
     """Collection of order books from different exchanges."""
-    # dict[symbol, OrderBook]
     htx: dict[str, OrderBook]
     bybit: dict[str, OrderBook]
 
+    class Config:
+        arbitrary_types_allowed = True
 
-@dataclasses.dataclass
-class PlaybookData:
+
+class PlaybookData(BaseModel):
     """Playbook data containing order books and timestamps."""
     htx: OrderBook
     bybit: OrderBook
-
     created_at: datetime.datetime
     updated_at: datetime.datetime
 
+    class Config:
+        arbitrary_types_allowed = True
 
-@dataclasses.dataclass
-class ArbitrageOpportunityDirection:
+
+class ArbitrageOpportunityDirection(BaseModel):
+    """Direction of arbitrage opportunity."""
     from_exchange: str
     to_exchange: str
 
 
-@dataclasses.dataclass
-class ArbitrageOpportunity:
+class ArbitrageOpportunity(BaseModel):
     """Represents an arbitrage opportunity between exchanges."""
     symbol: str
     direction: ArbitrageOpportunityDirection
@@ -69,8 +78,7 @@ class ArbitrageOpportunity:
     max_profit_usdt: float
 
 
-@dataclasses.dataclass
-class Action:
+class Action(BaseModel):
     """Single action to execute."""
     action_type: ActionType
     exchange: str
@@ -82,8 +90,7 @@ class Action:
     description: str = ""
 
 
-@dataclasses.dataclass
-class Stage:
+class Stage(BaseModel):
     """Execution stage containing parallel actions."""
     stage_number: int
     name: str
@@ -91,8 +98,7 @@ class Stage:
     description: str = ""
 
 
-@dataclasses.dataclass
-class ExecutionInstructions:
+class ExecutionInstructions(BaseModel):
     """Complete execution instructions for a strategy."""
     stages: list[Stage]
     total_capital_required: float
@@ -101,17 +107,14 @@ class ExecutionInstructions:
     notes: str = ""
 
 
-@dataclasses.dataclass
-class PlaybookStrategy:
+class PlaybookStrategy(BaseModel):
     """Strategy configuration for a playbook."""
     is_profitable: bool
     min_spread_threshold: float
     opportunity: ArbitrageOpportunity | None = None
     execution_instructions: ExecutionInstructions | None = None
 
-
-@dataclasses.dataclass
-class Playbook:
+class Playbook(BaseModel):
     """A playbook combining symbol, data, and optional strategy."""
     id: str
     symbol: str

@@ -4,6 +4,8 @@ import datetime
 import time
 from typing import Any
 
+from ccxt import Exchange
+
 from arbitrage_mk3.exchanges import CustomHTX, CustomBYBIT
 from arbitrage_mk3.models import (
     Action,
@@ -21,56 +23,24 @@ class Engine:
     def __init__(
         self,
         playbook_repo: PlaybookRepository,
-        sandbox_mode: bool = True,
-        max_workers: int = 4,
+        htx_exchange: CustomHTX,
+        bybit_exchange: CustomBYBIT,
     ):
         """
         Initialize the execution engine.
 
         Args:
             playbook_repo: Repository for storing and retrieving playbooks
-            sandbox_mode: If True, use exchange sandbox/testnet APIs (default: True)
-            max_workers: Maximum number of parallel action executors (default: 4)
         """
         self._playbook_repo = playbook_repo
-        self._sandbox_mode = sandbox_mode
-        self._max_workers = max_workers
+        self._sandbox_mode = False
+        self._max_workers = 4
 
         # Initialize sandbox exchange instances
-        self._exchanges = self._initialize_exchanges()
-
-    def _initialize_exchanges(self) -> dict[str, Any]:
-        """
-        Initialize exchange instances with sandbox mode enabled.
-
-        Returns:
-            Dictionary of exchange instances keyed by exchange name
-        """
-        exchanges = {}
-
-        # # HTX Exchange (Sandbox)
-        # htx = CustomHTX({
-        #     'enableRateLimit': True,
-        #     'options': {
-        #         'defaultType': 'spot',
-        #         'sandboxMode': self._sandbox_mode,
-        #     }
-        # })
-        # htx.set_sandbox_mode(self._sandbox_mode)
-        # exchanges['htx'] = htx
-
-        # Bybit Exchange (Sandbox)
-        bybit = CustomBYBIT({
-            'enableRateLimit': True,
-            'options': {
-                'defaultType': 'spot',
-                'sandboxMode': self._sandbox_mode,
-            }
-        })
-        bybit.set_sandbox_mode(self._sandbox_mode)
-        exchanges['bybit'] = bybit
-
-        return exchanges
+        self._exchanges: dict[str, Exchange] = {
+            "htx": htx_exchange,
+            "bybit": bybit_exchange,
+        }
 
     def _try_lock_playbook(self, playbook: Playbook) -> bool:
         """
@@ -171,10 +141,10 @@ class Engine:
                 result.update(self._execute_wait_for_spread(action))
             elif action.action_type in [ActionType.ENTER_LONG, ActionType.EXIT_SHORT]:
                 # Both require BUY orders
-                result.update(self._execute_order(action, 'buy'))
+                result.update(self._execute_order(action, 'BUY'))
             elif action.action_type in [ActionType.ENTER_SHORT, ActionType.EXIT_LONG]:
                 # Both require SELL orders
-                result.update(self._execute_order(action, 'sell'))
+                result.update(self._execute_order(action, 'SELL'))
             else:
                 result['error'] = f"Unknown action type: {action.action_type}"
 
@@ -291,31 +261,32 @@ class Engine:
 
         results = []
 
-        if len(stage.actions) == 1:
+        if len(stage.actions):
             # Single action - execute directly
             print(f"   Executing action...")
-            result = self._execute_action(stage.actions[0])
-            results.append(result)
-        else:
-            # Multiple actions - execute in parallel
-            print(f"   Executing {len(stage.actions)} actions in parallel...")
-            with concurrent.futures.ThreadPoolExecutor(max_workers=self._max_workers) as executor:
-                futures = {
-                    executor.submit(self._execute_action, action): action
-                    for action in stage.actions
-                }
-
-                for future in concurrent.futures.as_completed(futures):
-                    action = futures[future]
-                    try:
-                        result = future.result()
-                        results.append(result)
-                    except Exception as e:
-                        results.append({
-                            'action': action.description,
-                            'success': False,
-                            'error': str(e),
-                        })
+            for action in stage.actions:
+                result = self._execute_action(action)
+                results.append(result)
+        # else:
+        #     # Multiple actions - execute in parallel
+        #     print(f"   Executing {len(stage.actions)} actions in parallel...")
+        #     with concurrent.futures.ThreadPoolExecutor(max_workers=self._max_workers) as executor:
+        #         futures = {
+        #             executor.submit(self._execute_action, action): action
+        #             for action in stage.actions
+        #         }
+        #
+        #         for future in concurrent.futures.as_completed(futures):
+        #             action = futures[future]
+        #             try:
+        #                 result = future.result()
+        #                 results.append(result)
+        #             except Exception as e:
+        #                 results.append({
+        #                     'action': action.description,
+        #                     'success': False,
+        #                     'error': str(e),
+        #                 })
 
         # Check if all actions succeeded
         all_success = all(r['success'] for r in results)

@@ -3,18 +3,19 @@ import signal
 import sys
 import threading
 
-from arbitrage_mk3.repository import PlaybookRepository
+from dependency_injector.wiring import Provide
+
+from arbitrage_mk3.di import Container
+from arbitrage_mk3.engine import Engine
 from arbitrage_mk3.scanner import Scanner
 from arbitrage_mk3.strategist import Strategist
 
 
 def main(
-    symbols: list[str] | None = None,
-    scan_interval: int = 5,
-    strategy_interval: int = 5,
-    min_spread_threshold: float = 0,
-    min_volume_usdt: float = 0.1,
-):
+    scanner: Scanner = Provide[Container.scanner],
+    strategist: Strategist = Provide[Container.strategist],
+    engine: Engine = Provide[Container.engine],
+) -> None:
     """
     Run the arbitrage scanner and strategist in parallel threads.
 
@@ -25,44 +26,7 @@ def main(
         min_spread_threshold: Minimum spread % for profitable opportunities (default: 0.5%)
         min_volume_usdt: Minimum volume in USDT (default: $100)
     """
-    if symbols is None:
-        symbols = [
-            "TON",
-            "TRUMP",
-            "UNI",
-            "VIRTUAL",
-            "WIF",
-            "WLD",
-            "XION",
-            "XLM",
-            "XPL",
-            "XRP",
-            "ZIG",
-            # "ETH"
-        ]
-
-    print("=" * 70)
-    print("🚀 ARBITRAGE MK3 - Parallel Scanner & Strategist")
-    print("=" * 70)
-    print(f"📊 Monitoring symbols: {', '.join(symbols)}")
-    print(f"⏱️  Scanner interval: {scan_interval}s")
-    print(f"⏱️  Strategist interval: {strategy_interval}s")
-    print(f"📈 Min spread threshold: {min_spread_threshold}%")
-    print(f"💰 Min volume: ${min_volume_usdt} USDT")
-    print("=" * 70)
-    print()
-
-    # Initialize shared repository
-    playbook_repo = PlaybookRepository()
-
-    # Create scanner and strategist
-    scanner = Scanner(symbols, playbook_repo)
-    strategist = Strategist(
-        playbook_repo,
-        min_spread_threshold=min_spread_threshold,
-        min_volume_usdt=min_volume_usdt,
-    )
-
+    scanner.fetch_order_books()
     # Do initial scan before starting threads
     print("📡 Performing initial scan...")
     try:
@@ -75,14 +39,12 @@ def main(
     # Create daemon threads for continuous operation
     scanner_thread = threading.Thread(
         target=scanner.run_continuous,
-        args=(scan_interval,),
         name="Scanner",
         daemon=True,
     )
 
     strategist_thread = threading.Thread(
         target=strategist.run_continuous,
-        args=(strategy_interval,),
         name="Strategist",
         daemon=True,
     )
@@ -110,4 +72,7 @@ def main(
 
 
 if __name__ == "__main__":
+    container = Container()
+    container.wire(modules=[__name__])
+
     main()
