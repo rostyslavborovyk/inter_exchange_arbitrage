@@ -9,17 +9,18 @@ class Settings(BaseSettings):
     HTX_SECRET_KEY: str
 
     SCANNER_SYMBOLS: list[str] = [
-        "TON",
-        "TRUMP",
-        "UNI",
-        "VIRTUAL",
-        "WIF",
-        "WLD",
-        "XION",
-        "XLM",
-        "XPL",
-        "XRP",
-        "ZIG",
+        # "TON",
+        # "TRUMP",
+        # "UNI",
+        # "VIRTUAL",
+        # "WIF",
+        # "WLD",
+        # "XION",
+        # "XLM",
+        # "XPL",
+        # "XRP",
+        # "ZIG",
+        "PEPE",
         # "ETH"
     ]
     SCANNER_SCAN_INTERVAL: int = 5
