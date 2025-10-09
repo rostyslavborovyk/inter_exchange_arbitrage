@@ -20,20 +20,16 @@ class Strategist:
     def __init__(
         self,
         playbook_repo: PlaybookRepository,
-        min_spread_threshold: float = 0.0,
-        min_volume_usdt: float = 10.0,
     ):
         """
         Initialize the strategist.
 
         Args:
             playbook_repo: Repository for fetching playbooks
-            min_spread_threshold: Minimum spread percentage to consider (default 0.5%)
-            min_volume_usdt: Minimum volume in USDT to consider (default 100 USDT)
         """
         self._playbook_repo = playbook_repo
-        self._min_spread_threshold = min_spread_threshold
-        self._min_volume_usdt = min_volume_usdt
+        self._min_spread_threshold = settings.STRATEGIST_MIN_SPREAD_THRESHOLD
+        self._min_volume_usdt = settings.STRATEGIST_MIN_VOLUME_USDT
 
     def _analyze_playbook(self, playbook: Playbook) -> PlaybookStrategy:
         """
@@ -181,7 +177,7 @@ class Strategist:
         )
 
         # Stage 2: Wait for spread to narrow
-        target_spread = max(0.1, opportunity.spread_percent * 0.3)  # Wait until spread narrows to 30% of current
+        target_spread = max(0.1, opportunity.spread_percent * settings.STRATEGIST_TARGET_SPREAD_INITIAL_PERCENTAGE)  # Wait until spread narrows to 30% of current
         stage2_actions = [
             Action(
                 action_type=ActionType.WAIT_FOR_SPREAD,

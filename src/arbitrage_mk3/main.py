@@ -17,14 +17,8 @@ def main(
     engine: Engine = Provide[Container.engine],
 ) -> None:
     """
-    Run the arbitrage scanner and strategist in parallel threads.
+    Run the arbitrage flow.
 
-    Args:
-        symbols: List of symbols to monitor (default: ["XION"])
-        scan_interval: Scanner update interval in seconds (default: 5)
-        strategy_interval: Strategist analysis interval in seconds (default: 10)
-        min_spread_threshold: Minimum spread % for profitable opportunities (default: 0.5%)
-        min_volume_usdt: Minimum volume in USDT (default: $100)
     """
     scanner.fetch_order_books()
     # Do initial scan before starting threads

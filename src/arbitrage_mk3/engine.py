@@ -1,10 +1,10 @@
 """Execution engine for arbitrage strategies."""
-import concurrent.futures
 import datetime
 import time
 from typing import Any
 
 from ccxt import Exchange
+from ccxt.base.types import OrderSide
 
 from arbitrage_mk3.exchanges import CustomHTX, CustomBYBIT
 from arbitrage_mk3.models import (
@@ -58,13 +58,13 @@ class Engine:
             return False
 
         # Only lock if currently IDLE
-        if current_playbook.execution_status != ExecutionStatus.IDLE:
+        if current_playbook.execution.status != ExecutionStatus.IDLE:
             return False
 
         # Set to LOCKED
-        current_playbook.execution_status = ExecutionStatus.LOCKED
-        current_playbook.execution_started_at = datetime.datetime.now()
-        current_playbook.execution_error = None
+        current_playbook.execution.status = ExecutionStatus.LOCKED
+        current_playbook.execution.started_at = datetime.datetime.now()
+        current_playbook.execution.error = None
         self._playbook_repo.store(current_playbook)
 
         print(f"🔒 [Engine] Locked playbook: {playbook.symbol}")
@@ -88,10 +88,10 @@ class Engine:
         if not current_playbook:
             return
 
-        current_playbook.execution_status = status
-        current_playbook.execution_completed_at = datetime.datetime.now()
+        current_playbook.execution.status = status
+        current_playbook.execution.completed_at = datetime.datetime.now()
         if error:
-            current_playbook.execution_error = error
+            current_playbook.execution.error = error
 
         self._playbook_repo.store(current_playbook)
 
@@ -116,7 +116,7 @@ class Engine:
             3: ExecutionStatus.STAGE_3,
         }
 
-        current_playbook.execution_status = status_map.get(stage_number, ExecutionStatus.LOCKED)
+        current_playbook.execution.status = status_map.get(stage_number, ExecutionStatus.LOCKED)
         self._playbook_repo.store(current_playbook)
 
     def _execute_action(self, action: Action) -> dict[str, Any]:
@@ -141,10 +141,10 @@ class Engine:
                 result.update(self._execute_wait_for_spread(action))
             elif action.action_type in [ActionType.ENTER_LONG, ActionType.EXIT_SHORT]:
                 # Both require BUY orders
-                result.update(self._execute_order(action, 'BUY'))
+                result.update(self._execute_order(action, 'buy'))
             elif action.action_type in [ActionType.ENTER_SHORT, ActionType.EXIT_LONG]:
                 # Both require SELL orders
-                result.update(self._execute_order(action, 'SELL'))
+                result.update(self._execute_order(action, 'sell'))
             else:
                 result['error'] = f"Unknown action type: {action.action_type}"
 
@@ -154,7 +154,7 @@ class Engine:
 
         return result
 
-    def _execute_order(self, action: Action, side: str) -> dict[str, Any]:
+    def _execute_order(self, action: Action, side: OrderSide) -> dict[str, Any]:
         """
         Execute a market order.
 
@@ -388,7 +388,7 @@ class Engine:
                 playbook.strategy
                 and playbook.strategy.is_profitable
                 and playbook.strategy.execution_instructions
-                and playbook.execution_status == ExecutionStatus.IDLE
+                and playbook.execution.status == ExecutionStatus.IDLE
             ):
                 print(f"✨ [Engine] Found profitable playbook: {symbol}")
                 success = self.execute_playbook(playbook)

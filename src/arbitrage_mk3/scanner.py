@@ -78,10 +78,7 @@ class Scanner:
                     symbol=symbol,
                     data=playbook_data,
                     strategy=existing_playbook.strategy,  # Preserve existing strategy
-                    execution_status=existing_playbook.execution_status,  # Preserve execution status
-                    execution_started_at=existing_playbook.execution_started_at,
-                    execution_completed_at=existing_playbook.execution_completed_at,
-                    execution_error=existing_playbook.execution_error
+                    execution=existing_playbook.execution  # Preserve execution state
                 )
             else:
                 # New playbook - set both timestamps to now

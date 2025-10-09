@@ -114,13 +114,19 @@ class PlaybookStrategy(BaseModel):
     opportunity: ArbitrageOpportunity | None = None
     execution_instructions: ExecutionInstructions | None = None
 
+
+class PlaybookExecution(BaseModel):
+    """Execution state of a playbook."""
+    status: ExecutionStatus = ExecutionStatus.IDLE
+    started_at: datetime.datetime | None = None
+    completed_at: datetime.datetime | None = None
+    error: str | None = None
+
+
 class Playbook(BaseModel):
     """A playbook combining symbol, data, and optional strategy."""
     id: str
     symbol: str
     data: PlaybookData
     strategy: PlaybookStrategy | None = None
-    execution_status: ExecutionStatus = ExecutionStatus.IDLE
-    execution_started_at: datetime.datetime | None = None
-    execution_completed_at: datetime.datetime | None = None
-    execution_error: str | None = None
+    execution: PlaybookExecution = PlaybookExecution()
