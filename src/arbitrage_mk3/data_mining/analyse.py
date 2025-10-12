@@ -103,6 +103,7 @@ def build_plot(df_combined):
         active_line = 1  # Which line to place next (1 or 2)
         dragging = False
         dragging_line = None  # Which line is being dragged (1 or 2)
+        hovering_line = None  # Which line is being hovered over (1 or 2)
         
         # Initial balances
         initial_usdt_htx = 100
@@ -223,20 +224,46 @@ def build_plot(df_combined):
         if event.inaxes not in [ax_main, ax_spread, ax_pnl]:
             return
         
+        # Right-click cancels dragging
+        if event.button == 3:  # Right mouse button
+            if trade_state.dragging:
+                trade_state.dragging = False
+                trade_state.dragging_line = None
+                print("❌ Drag cancelled")
+                fig.canvas.draw_idle()
+            return
+        
+        # Left-click only
+        if event.button != 1:
+            return
+        
         # Check if clicking near existing lines to drag them
         if event.xdata is not None:
             x_date = pd.to_datetime(event.xdata, unit='D', origin='unix')
             
-            # Check if near line 1 or line 2
-            threshold = pd.Timedelta(seconds=30)  # 30 second threshold for dragging
+            # Calculate adaptive threshold based on visible x-axis range (2% of visible range)
+            x_range = ax_main.get_xlim()
+            x_range_days = x_range[1] - x_range[0]
+            threshold_seconds = (x_range_days * 24 * 3600) * 0.02  # 2% of visible range
+            threshold = pd.Timedelta(seconds=max(threshold_seconds, 10))  # At least 10 seconds
             
-            if trade_state.line1_timestamp and abs(x_date - trade_state.line1_timestamp) < threshold:
+            # If currently dragging, ignore new clicks (will release to place)
+            if trade_state.dragging:
+                return
+            
+            # Check if near line 1 or line 2 to start dragging
+            line1_dist = abs(x_date - trade_state.line1_timestamp) if trade_state.line1_timestamp else pd.Timedelta(days=999)
+            line2_dist = abs(x_date - trade_state.line2_timestamp) if trade_state.line2_timestamp else pd.Timedelta(days=999)
+            
+            if line1_dist < threshold and line1_dist < line2_dist:
                 trade_state.dragging = True
                 trade_state.dragging_line = 1
+                print(f"🔄 Dragging Line 1 (RED) - Release to place, Right-click to cancel")
                 return
-            elif trade_state.line2_timestamp and abs(x_date - trade_state.line2_timestamp) < threshold:
+            elif line2_dist < threshold:
                 trade_state.dragging = True
                 trade_state.dragging_line = 2
+                print(f"🔄 Dragging Line 2 (GREEN) - Release to place, Right-click to cancel")
                 return
             
             # Not dragging - place new line
@@ -292,53 +319,120 @@ def build_plot(df_combined):
                 print(f"Error placing line: {e}")
     
     def on_release(event):
-        if trade_state.dragging:
+        # Only handle left mouse button release
+        if event.button == 1 and trade_state.dragging:
             trade_state.dragging = False
+            dragged_line = trade_state.dragging_line
             trade_state.dragging_line = None
+            print(f"✅ Line {dragged_line} placed")
             # Recalculate P&L if both lines are placed
             if trade_state.line1_idx is not None and trade_state.line2_idx is not None:
                 calculate_pnl()
+            fig.canvas.draw_idle()
     
     def on_motion(event):
         nonlocal vline1_main, vline1_spread, vline1_pnl
         nonlocal vline2_main, vline2_spread, vline2_pnl
         
-        if not trade_state.dragging or event.xdata is None:
-            return
-        
         if event.inaxes not in [ax_main, ax_spread, ax_pnl]:
+            # Reset hover state when outside axes
+            if trade_state.hovering_line is not None:
+                trade_state.hovering_line = None
+                # Reset line widths
+                if vline1_main:
+                    vline1_main.set_linewidth(2)
+                    vline1_spread.set_linewidth(2)
+                    vline1_pnl.set_linewidth(2)
+                if vline2_main:
+                    vline2_main.set_linewidth(2)
+                    vline2_spread.set_linewidth(2)
+                    vline2_pnl.set_linewidth(2)
+                fig.canvas.draw_idle()
             return
         
-        try:
-            x_date = pd.to_datetime(event.xdata, unit='D', origin='unix')
-            time_diffs = abs(df_combined.index - x_date)
-            idx = time_diffs.argmin()
-            timestamp = df_combined.index[idx]
-            
-            if trade_state.dragging_line == 1:
-                # Update line 1
-                trade_state.line1_timestamp = timestamp
-                trade_state.line1_idx = idx
+        if event.xdata is None:
+            return
+        
+        # Handle dragging
+        if trade_state.dragging:
+            try:
+                x_date = pd.to_datetime(event.xdata, unit='D', origin='unix')
+                time_diffs = abs(df_combined.index - x_date)
+                idx = time_diffs.argmin()
+                timestamp = df_combined.index[idx]
                 
-                if vline1_main:
-                    vline1_main.set_xdata([timestamp, timestamp])
-                    vline1_spread.set_xdata([timestamp, timestamp])
-                    vline1_pnl.set_xdata([timestamp, timestamp])
+                if trade_state.dragging_line == 1:
+                    # Update line 1
+                    trade_state.line1_timestamp = timestamp
+                    trade_state.line1_idx = idx
+                    
+                    if vline1_main:
+                        vline1_main.set_xdata([timestamp, timestamp])
+                        vline1_spread.set_xdata([timestamp, timestamp])
+                        vline1_pnl.set_xdata([timestamp, timestamp])
+                    
+                elif trade_state.dragging_line == 2:
+                    # Update line 2
+                    trade_state.line2_timestamp = timestamp
+                    trade_state.line2_idx = idx
+                    
+                    if vline2_main:
+                        vline2_main.set_xdata([timestamp, timestamp])
+                        vline2_spread.set_xdata([timestamp, timestamp])
+                        vline2_pnl.set_xdata([timestamp, timestamp])
                 
-            elif trade_state.dragging_line == 2:
-                # Update line 2
-                trade_state.line2_timestamp = timestamp
-                trade_state.line2_idx = idx
+                fig.canvas.draw_idle()
                 
-                if vline2_main:
-                    vline2_main.set_xdata([timestamp, timestamp])
-                    vline2_spread.set_xdata([timestamp, timestamp])
-                    vline2_pnl.set_xdata([timestamp, timestamp])
-            
-            fig.canvas.draw_idle()
-            
-        except Exception as e:
-            print(f"Error during drag: {e}")
+            except Exception as e:
+                print(f"Error during drag: {e}")
+        else:
+            # Check if hovering over a line (for visual feedback)
+            try:
+                x_date = pd.to_datetime(event.xdata, unit='D', origin='unix')
+                
+                # Calculate threshold same as in on_click
+                x_range = ax_main.get_xlim()
+                x_range_days = x_range[1] - x_range[0]
+                threshold_seconds = (x_range_days * 24 * 3600) * 0.02
+                threshold = pd.Timedelta(seconds=max(threshold_seconds, 10))
+                
+                # Check distance to lines
+                line1_dist = abs(x_date - trade_state.line1_timestamp) if trade_state.line1_timestamp else pd.Timedelta(days=999)
+                line2_dist = abs(x_date - trade_state.line2_timestamp) if trade_state.line2_timestamp else pd.Timedelta(days=999)
+                
+                new_hovering = None
+                if line1_dist < threshold and line1_dist < line2_dist:
+                    new_hovering = 1
+                elif line2_dist < threshold:
+                    new_hovering = 2
+                
+                # Update line appearance if hover state changed
+                if new_hovering != trade_state.hovering_line:
+                    # Reset all lines to normal
+                    if vline1_main:
+                        vline1_main.set_linewidth(2)
+                        vline1_spread.set_linewidth(2)
+                        vline1_pnl.set_linewidth(2)
+                    if vline2_main:
+                        vline2_main.set_linewidth(2)
+                        vline2_spread.set_linewidth(2)
+                        vline2_pnl.set_linewidth(2)
+                    
+                    # Highlight hovered line
+                    if new_hovering == 1 and vline1_main:
+                        vline1_main.set_linewidth(3)
+                        vline1_spread.set_linewidth(3)
+                        vline1_pnl.set_linewidth(3)
+                    elif new_hovering == 2 and vline2_main:
+                        vline2_main.set_linewidth(3)
+                        vline2_spread.set_linewidth(3)
+                        vline2_pnl.set_linewidth(3)
+                    
+                    trade_state.hovering_line = new_hovering
+                    fig.canvas.draw_idle()
+                    
+            except Exception as e:
+                pass
     
     def update_hover(event):
         if event.xdata is None or event.inaxes not in [ax_main, ax_spread]:
@@ -408,7 +502,9 @@ def build_plot(df_combined):
     print("   1. Click to place RED LINE (Line 1) at maximum spread point")
     print("   2. Click to place GREEN LINE (Line 2) at minimum spread point")
     print("   3. The system will calculate your P&L from the convergence trade")
-    print("   4. You can drag lines to adjust positions and see P&L update")
+    print("   4. To move a line: Click and hold near it, drag, then release")
+    print("   5. Right-click while dragging to cancel the move")
+    print("   6. Lines will highlight when you hover over them")
     print("\n💡 STRATEGY:")
     print("   • Line 1: Sell XRP on expensive exchange, buy on cheap exchange")
     print("   • Line 2: Reverse the trade to return to initial XRP positions")
