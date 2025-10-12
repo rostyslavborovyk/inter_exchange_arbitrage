@@ -55,14 +55,28 @@ def build_plot(df_combined):
     ax_main.legend()
     ax_main.grid(True, alpha=0.5)
     
-    # Spread plot - show absolute spread
-    spread_abs = abs(df_combined['ask_htx'] - df_combined['bid_bybit'])
+    # Spread plot - show bidirectional arbitrage opportunities
+    # Divergence (opening): Buy cheap, sell expensive
+    # Direction 1: Buy on Bybit, Sell on HTX
+    spread_divergence = df_combined['bid_htx'] - df_combined['ask_bybit']
+    # Convergence (closing): Reverse of divergence
+    # Direction 2: Buy on HTX, Sell on Bybit
+    spread_convergence = df_combined['bid_bybit'] - df_combined['ask_htx']
     
-    ax_spread.plot(df_combined.index, spread_abs, label='Absolute Spread (|HTX - Bybit|)', color='purple', alpha=0.7)
-    ax_spread.axhline(y=0, color='black', linestyle='--', alpha=0.5)
+    ax_spread.plot(df_combined.index, spread_divergence, 
+                   label='Divergence: Buy Bybit → Sell HTX', 
+                   color='red', alpha=0.7, linewidth=1.5)
+    ax_spread.plot(df_combined.index, spread_convergence, 
+                   label='Convergence: Buy HTX → Sell Bybit', 
+                   color='green', alpha=0.7, linewidth=1.5)
+    ax_spread.axhline(y=0, color='black', linestyle='--', alpha=0.5, linewidth=1)
+    ax_spread.fill_between(df_combined.index, 0, spread_divergence, 
+                           where=(spread_divergence > 0), alpha=0.2, color='red', interpolate=True)
+    ax_spread.fill_between(df_combined.index, 0, spread_convergence, 
+                           where=(spread_convergence > 0), alpha=0.2, color='green', interpolate=True)
     ax_spread.set_xlabel('Timestamp')
-    ax_spread.set_ylabel('Absolute Spread')
-    ax_spread.set_title('Spread Divergence Over Time')
+    ax_spread.set_ylabel('Arbitrage Spread')
+    ax_spread.set_title('Arbitrage Opportunities (Positive = Profitable)')
     ax_spread.legend()
     ax_spread.grid(True, alpha=0.5)
     
@@ -482,14 +496,17 @@ def build_plot(df_combined):
         bid_htx = row['bid_htx']
         ask_htx = row['ask_htx']
         
-        spread_abs_val = abs(bid_htx - bid_bybit)
+        # Calculate both arbitrage spreads
+        spread_divergence = bid_htx - ask_bybit  # Buy Bybit, Sell HTX
+        spread_convergence = bid_bybit - ask_htx  # Buy HTX, Sell Bybit
         
         # Update main plot annotation
         text_main = (
             f'Time: {timestamp.strftime("%H:%M:%S")}\n'
             f'Bybit - Bid: {bid_bybit:.6f} USDC, Ask: {ask_bybit:.6f} USDC\n'
             f'HTX - Bid: {bid_htx:.6f} USDT, Ask: {ask_htx:.6f} USDT\n'
-            f'Absolute Spread: {spread_abs_val:.6f}'
+            f'Divergence (Buy Bybit→Sell HTX): {spread_divergence:.6f} {"✅" if spread_divergence > 0 else ""}\n'
+            f'Convergence (Buy HTX→Sell Bybit): {spread_convergence:.6f} {"✅" if spread_convergence > 0 else ""}'
         )
         
         # Position annotation in main plot
@@ -519,16 +536,21 @@ def build_plot(df_combined):
     print(f"   HTX:   {trade_state.initial_usdt_htx} USDT + {trade_state.initial_xrp_htx} XRP")
     print(f"   Bybit: {trade_state.initial_usdc_bybit} USDC + {trade_state.initial_xrp_bybit} XRP")
     print("\n📝 INSTRUCTIONS:")
-    print("   1. Click to place RED LINE (Line 1) at maximum spread point")
-    print("   2. Click to place GREEN LINE (Line 2) at minimum spread point")
+    print("   1. Click to place RED LINE (Line 1) at divergence point (max spread)")
+    print("   2. Click to place GREEN LINE (Line 2) at convergence point (min spread)")
     print("   3. The system will calculate your P&L from the convergence trade")
     print("   4. To move a line: Click and hold near it, drag, then release")
     print("   5. Right-click while dragging to cancel the move")
     print("   6. Lines will highlight when you hover over them")
-    print("\n💡 STRATEGY:")
-    print("   • Line 1: Sell XRP on expensive exchange, buy on cheap exchange")
-    print("   • Line 2: Reverse the trade to return to initial XRP positions")
-    print("   • Profit from the spread narrowing between the two lines")
+    print("\n💡 ARBITRAGE SPREADS:")
+    print("   • RED (Divergence): Buy on Bybit → Sell on HTX (HTX bid - Bybit ask)")
+    print("   • GREEN (Convergence): Buy on HTX → Sell on Bybit (Bybit bid - HTX ask)")
+    print("   • Positive values = Profitable arbitrage opportunity")
+    print("   • Shaded areas show when each direction is profitable")
+    print("\n🎲 STRATEGY:")
+    print("   • Line 1: Enter when spread is wide (sell expensive, buy cheap)")
+    print("   • Line 2: Exit when spread narrows (reverse the trade)")
+    print("   • Profit from the spread difference between entry and exit")
     print("\n" + "="*70 + "\n")
     plt.show()
 
