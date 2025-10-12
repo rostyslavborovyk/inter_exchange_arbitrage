@@ -87,10 +87,11 @@ def build_plot(df_combined):
                                        fontsize=8)
     annotation_main.set_visible(False)
     
-    annotation_pnl = ax_pnl.annotate('', xy=(0, 0), xytext=(10, 10),
-                                     textcoords='offset points',
-                                     bbox=dict(boxstyle='round,pad=0.5', fc='lightgreen', alpha=0.9),
-                                     fontsize=9, weight='bold')
+    annotation_pnl = ax_pnl.annotate('', xy=(0.02, 1.3), xycoords='axes fraction',
+                                     xytext=(0, 0), textcoords='offset points',
+                                     bbox=dict(boxstyle='round,pad=0.5', fc='lightgreen', alpha=1.0),
+                                     fontsize=9, weight='bold',
+                                     verticalalignment='top', horizontalalignment='left')
     annotation_pnl.set_visible(False)
     
     # State for tracking lines and trades
@@ -183,33 +184,29 @@ def build_plot(df_combined):
         
         # Update P&L annotation
         text_pnl = (
-            f'═══ CONVERGENCE TRADE P&L ═══\n'
+            f'CONVERGENCE TRADE P&L\n'
             f'\n'
-            f'📍 Line 1 (Divergence) @ {trade_state.line1_timestamp.strftime("%H:%M:%S")}\n'
+            f'   Line 1 (Divergence) @ {trade_state.line1_timestamp.strftime("%H:%M:%S")}\n'
             f'   Action: {trade1_direction}\n'
             f'   HTX Price: {row1["bid_htx"]:.6f} USDT | Bybit Price: {row1["bid_bybit"]:.6f} USDC\n'
             f'   Spread: {abs(row1["bid_htx"] - row1["bid_bybit"]):.6f}\n'
             f'\n'
-            f'📍 Line 2 (Convergence) @ {trade_state.line2_timestamp.strftime("%H:%M:%S")}\n'
+            f'   Line 2 (Convergence) @ {trade_state.line2_timestamp.strftime("%H:%M:%S")}\n'
             f'   Action: {trade2_direction}\n'
             f'   HTX Price: {row2["bid_htx"]:.6f} USDT | Bybit Price: {row2["bid_bybit"]:.6f} USDC\n'
             f'   Spread: {abs(row2["bid_htx"] - row2["bid_bybit"]):.6f}\n'
             f'\n'
-            f'💰 FINAL BALANCES:\n'
+            f'   FINAL BALANCES:\n'
             f'   HTX:   {usdt_htx:.2f} USDT ({usdt_change:+.4f}), {xrp_htx:.2f} XRP ({xrp_htx_change:+.2f})\n'
             f'   Bybit: {usdc_bybit:.2f} USDC ({usdc_change:+.4f}), {xrp_bybit:.2f} XRP ({xrp_bybit_change:+.2f})\n'
             f'\n'
-            f'{"✅" if total_pnl > 0 else "❌"} NET P&L: {total_pnl:+.4f} USD (USDT+USDC combined)'
+            f'{"^" if total_pnl > 0 else "-"} NET P&L: {total_pnl:+.4f} USD (USDT+USDC combined)'
         )
         
-        # Position in middle of P&L plot
-        if trade_state.line1_timestamp and trade_state.line2_timestamp:
-            mid_time = trade_state.line1_timestamp + (trade_state.line2_timestamp - trade_state.line1_timestamp) / 2
-            y_pos_pnl = (ax_pnl.get_ylim()[0] + ax_pnl.get_ylim()[1]) / 2 if ax_pnl.get_ylim() != (0, 1) else 0.5
-            annotation_pnl.xy = (mid_time, y_pos_pnl)
-            annotation_pnl.set_text(text_pnl)
-            annotation_pnl.set_visible(True)
-        
+        # Position in upper left corner of P&L plot (fixed position)
+        annotation_pnl.set_text(text_pnl)
+        annotation_pnl.set_visible(True)
+
         fig.canvas.draw_idle()
     
     def on_click(event):
