@@ -18,9 +18,9 @@ class Settings(BaseSettings):
         # "XION",
         # "XLM",
         # "XPL",
-        # "XRP",
+        "XRP",
         # "ZIG",
-        "PEPE",
+        # "PEPE",
         # "ETH"
     ]
     SCANNER_SCAN_INTERVAL: int = 5
