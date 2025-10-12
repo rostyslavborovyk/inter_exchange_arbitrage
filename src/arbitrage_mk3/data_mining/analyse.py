@@ -39,74 +39,307 @@ def combine_dfs(dfs: list[pd.DataFrame]) -> pd.DataFrame:
 
 
 def build_plot(df_combined):
-    fig, (ax_main, ax_spread) = plt.subplots(2, 1, figsize=(15, 10), height_ratios=[2, 1])
-    
+    fig, (ax_main, ax_spread, ax_pnl) = plt.subplots(3, 1, figsize=(15, 14), height_ratios=[2, 1, 1])
+
     # Main price plot
-    ax_main.plot(df_combined.index, df_combined['bid_bybit'], label='Highest Bid (Bybit)', color='blue',
+    ax_main.plot(df_combined.index, df_combined['bid_bybit'], label='Bid Bybit (USDC)', color='blue',
              linestyle='-')
-    ax_main.plot(df_combined.index, df_combined['ask_bybit'], label='Lowest Ask (Bybit)', color='blue',
+    ax_main.plot(df_combined.index, df_combined['ask_bybit'], label='Ask Bybit (USDC)', color='blue',
              linestyle='--')
-    ax_main.plot(df_combined.index, df_combined['bid_htx'], label='Highest Bid (HTX)', color='red', linestyle='-')
-    ax_main.plot(df_combined.index, df_combined['ask_htx'], label='Lowest Ask (HTX)', color='red', linestyle='--')
+    ax_main.plot(df_combined.index, df_combined['bid_htx'], label='Bid HTX (USDT)', color='red', linestyle='-')
+    ax_main.plot(df_combined.index, df_combined['ask_htx'], label='Ask HTX (USDT)', color='red', linestyle='--')
     
-    ax_main.set_title('XRP/USDT Bid/Ask Price Comparison Across Exchanges')
+    ax_main.set_title('XRP Price Comparison: Bybit (USDC) vs HTX (USDT)')
     ax_main.set_xlabel('Timestamp')
-    ax_main.set_ylabel('Price (USDT)')
+    ax_main.set_ylabel('Price')
     ax_main.legend()
     ax_main.grid(True, alpha=0.5)
     
-    # Spread plot (arbitrage opportunities)
-    # Buy on Bybit, Sell on HTX: bid_htx - ask_bybit
-    spread_bybit_to_htx = df_combined['bid_htx'] - df_combined['ask_bybit']
-    # Buy on HTX, Sell on Bybit: bid_bybit - ask_htx
-    spread_htx_to_bybit = df_combined['bid_bybit'] - df_combined['ask_htx']
+    # Spread plot - show absolute spread
+    spread_abs = abs(df_combined['bid_htx'] - df_combined['bid_bybit'])
     
-    ax_spread.plot(df_combined.index, spread_bybit_to_htx, label='Spread: Buy Bybit → Sell HTX', color='green', alpha=0.7)
-    ax_spread.plot(df_combined.index, spread_htx_to_bybit, label='Spread: Buy HTX → Sell Bybit', color='orange', alpha=0.7)
+    ax_spread.plot(df_combined.index, spread_abs, label='Absolute Spread (|HTX - Bybit|)', color='purple', alpha=0.7)
     ax_spread.axhline(y=0, color='black', linestyle='--', alpha=0.5)
     ax_spread.set_xlabel('Timestamp')
-    ax_spread.set_ylabel('Spread (USDT)')
-    ax_spread.set_title('Arbitrage Spread Over Time')
+    ax_spread.set_ylabel('Absolute Spread')
+    ax_spread.set_title('Spread Divergence Over Time')
     ax_spread.legend()
     ax_spread.grid(True, alpha=0.5)
     
-    # Create interactive vertical line
-    vline_main = ax_main.axvline(df_combined.index[len(df_combined)//2], color='purple', linewidth=2, alpha=0.7)
-    vline_spread = ax_spread.axvline(df_combined.index[len(df_combined)//2], color='purple', linewidth=2, alpha=0.7)
+    # P&L plot (will be updated dynamically)
+    ax_pnl.set_xlabel('Timestamp')
+    ax_pnl.set_ylabel('P&L')
+    ax_pnl.set_title('Convergence Trade P&L (click to place Line 1, then Line 2)')
+    ax_pnl.grid(True, alpha=0.5)
+    
+    # Create interactive vertical lines (initially None)
+    vline1_main = None
+    vline1_spread = None
+    vline1_pnl = None
+    vline2_main = None
+    vline2_spread = None
+    vline2_pnl = None
     
     # Annotation boxes for displaying values
     annotation_main = ax_main.annotate('', xy=(0, 0), xytext=(10, 10),
                                        textcoords='offset points',
                                        bbox=dict(boxstyle='round,pad=0.5', fc='yellow', alpha=0.8),
-                                       fontsize=9)
+                                       fontsize=8)
     annotation_main.set_visible(False)
     
-    annotation_spread = ax_spread.annotate('', xy=(0, 0), xytext=(10, 10),
-                                           textcoords='offset points',
-                                           bbox=dict(boxstyle='round,pad=0.5', fc='yellow', alpha=0.8),
-                                           fontsize=9)
-    annotation_spread.set_visible(False)
+    annotation_pnl = ax_pnl.annotate('', xy=(0, 0), xytext=(10, 10),
+                                     textcoords='offset points',
+                                     bbox=dict(boxstyle='round,pad=0.5', fc='lightgreen', alpha=0.9),
+                                     fontsize=9, weight='bold')
+    annotation_pnl.set_visible(False)
     
-    # State for tracking drag
-    class DragState:
+    # State for tracking lines and trades
+    class TradeState:
+        line1_timestamp = None
+        line1_idx = None
+        line2_timestamp = None
+        line2_idx = None
+        active_line = 1  # Which line to place next (1 or 2)
         dragging = False
+        dragging_line = None  # Which line is being dragged (1 or 2)
+        
+        # Initial balances
+        initial_usdt_htx = 100
+        initial_xrp_htx = 100
+        initial_usdc_bybit = 100
+        initial_xrp_bybit = 100
     
-    drag_state = DragState()
+    trade_state = TradeState()
+    
+    def calculate_pnl():
+        """Calculate P&L from the convergence trade."""
+        nonlocal vline1_main, vline1_spread, vline1_pnl
+        nonlocal vline2_main, vline2_spread, vline2_pnl
+        
+        if trade_state.line1_idx is None or trade_state.line2_idx is None:
+            return
+        
+        # Get prices at both timestamps
+        row1 = df_combined.iloc[trade_state.line1_idx]
+        row2 = df_combined.iloc[trade_state.line2_idx]
+        
+        # Starting balances
+        usdt_htx = trade_state.initial_usdt_htx
+        xrp_htx = trade_state.initial_xrp_htx
+        usdc_bybit = trade_state.initial_usdc_bybit
+        xrp_bybit = trade_state.initial_xrp_bybit
+        
+        # Trade 1: At maximum spread - sell XRP where it's more expensive
+        trade_amount = 100  # Trade 100 XRP
+        
+        # Determine which exchange has higher price at line 1
+        if row1['bid_htx'] > row1['bid_bybit']:
+            # HTX is more expensive - sell XRP on HTX, buy on Bybit
+            # Sell on HTX
+            usdt_htx += trade_amount * row1['bid_htx']
+            xrp_htx -= trade_amount
+            # Buy on Bybit
+            usdc_bybit -= trade_amount * row1['ask_bybit']
+            xrp_bybit += trade_amount
+            trade1_direction = "Sell HTX, Buy Bybit"
+        else:
+            # Bybit is more expensive - sell XRP on Bybit, buy on HTX
+            # Sell on Bybit
+            usdc_bybit += trade_amount * row1['bid_bybit']
+            xrp_bybit -= trade_amount
+            # Buy on HTX
+            usdt_htx -= trade_amount * row1['ask_htx']
+            xrp_htx += trade_amount
+            trade1_direction = "Sell Bybit, Buy HTX"
+        
+        # Trade 2: At minimum spread - reverse to return to initial XRP positions
+        # Reverse the operation from Trade 1
+        if row1['bid_htx'] > row1['bid_bybit']:
+            # Reverse: buy XRP on HTX, sell on Bybit
+            # Buy on HTX
+            usdt_htx -= trade_amount * row2['ask_htx']
+            xrp_htx += trade_amount
+            # Sell on Bybit
+            usdc_bybit += trade_amount * row2['bid_bybit']
+            xrp_bybit -= trade_amount
+            trade2_direction = "Buy HTX, Sell Bybit"
+        else:
+            # Reverse: buy XRP on Bybit, sell on HTX
+            # Buy on Bybit
+            usdc_bybit -= trade_amount * row2['ask_bybit']
+            xrp_bybit += trade_amount
+            # Sell on HTX
+            usdt_htx += trade_amount * row2['bid_htx']
+            xrp_htx -= trade_amount
+            trade2_direction = "Buy Bybit, Sell HTX"
+        
+        # Calculate P&L (assuming USDT ≈ USDC for P&L calculation)
+        usdt_change = usdt_htx - trade_state.initial_usdt_htx
+        usdc_change = usdc_bybit - trade_state.initial_usdc_bybit
+        xrp_htx_change = xrp_htx - trade_state.initial_xrp_htx
+        xrp_bybit_change = xrp_bybit - trade_state.initial_xrp_bybit
+        
+        total_pnl = usdt_change + usdc_change  # Approximate P&L
+        
+        # Update P&L annotation
+        text_pnl = (
+            f'═══ CONVERGENCE TRADE P&L ═══\n'
+            f'\n'
+            f'📍 Line 1 (Divergence) @ {trade_state.line1_timestamp.strftime("%H:%M:%S")}\n'
+            f'   Action: {trade1_direction}\n'
+            f'   HTX Price: {row1["bid_htx"]:.6f} USDT | Bybit Price: {row1["bid_bybit"]:.6f} USDC\n'
+            f'   Spread: {abs(row1["bid_htx"] - row1["bid_bybit"]):.6f}\n'
+            f'\n'
+            f'📍 Line 2 (Convergence) @ {trade_state.line2_timestamp.strftime("%H:%M:%S")}\n'
+            f'   Action: {trade2_direction}\n'
+            f'   HTX Price: {row2["bid_htx"]:.6f} USDT | Bybit Price: {row2["bid_bybit"]:.6f} USDC\n'
+            f'   Spread: {abs(row2["bid_htx"] - row2["bid_bybit"]):.6f}\n'
+            f'\n'
+            f'💰 FINAL BALANCES:\n'
+            f'   HTX:   {usdt_htx:.2f} USDT ({usdt_change:+.4f}), {xrp_htx:.2f} XRP ({xrp_htx_change:+.2f})\n'
+            f'   Bybit: {usdc_bybit:.2f} USDC ({usdc_change:+.4f}), {xrp_bybit:.2f} XRP ({xrp_bybit_change:+.2f})\n'
+            f'\n'
+            f'{"✅" if total_pnl > 0 else "❌"} NET P&L: {total_pnl:+.4f} USD (USDT+USDC combined)'
+        )
+        
+        # Position in middle of P&L plot
+        if trade_state.line1_timestamp and trade_state.line2_timestamp:
+            mid_time = trade_state.line1_timestamp + (trade_state.line2_timestamp - trade_state.line1_timestamp) / 2
+            y_pos_pnl = (ax_pnl.get_ylim()[0] + ax_pnl.get_ylim()[1]) / 2 if ax_pnl.get_ylim() != (0, 1) else 0.5
+            annotation_pnl.xy = (mid_time, y_pos_pnl)
+            annotation_pnl.set_text(text_pnl)
+            annotation_pnl.set_visible(True)
+        
+        fig.canvas.draw_idle()
     
     def on_click(event):
-        if event.inaxes in [ax_main, ax_spread]:
-            drag_state.dragging = True
-            update_vline(event)
+        nonlocal vline1_main, vline1_spread, vline1_pnl
+        nonlocal vline2_main, vline2_spread, vline2_pnl
+        
+        if event.inaxes not in [ax_main, ax_spread, ax_pnl]:
+            return
+        
+        # Check if clicking near existing lines to drag them
+        if event.xdata is not None:
+            x_date = pd.to_datetime(event.xdata, unit='D', origin='unix')
+            
+            # Check if near line 1 or line 2
+            threshold = pd.Timedelta(seconds=30)  # 30 second threshold for dragging
+            
+            if trade_state.line1_timestamp and abs(x_date - trade_state.line1_timestamp) < threshold:
+                trade_state.dragging = True
+                trade_state.dragging_line = 1
+                return
+            elif trade_state.line2_timestamp and abs(x_date - trade_state.line2_timestamp) < threshold:
+                trade_state.dragging = True
+                trade_state.dragging_line = 2
+                return
+            
+            # Not dragging - place new line
+            try:
+                time_diffs = abs(df_combined.index - x_date)
+                idx = time_diffs.argmin()
+                timestamp = df_combined.index[idx]
+                
+                if trade_state.active_line == 1:
+                    # Place line 1 (red - divergence point)
+                    trade_state.line1_timestamp = timestamp
+                    trade_state.line1_idx = idx
+                    
+                    # Remove old lines if they exist
+                    if vline1_main: vline1_main.remove()
+                    if vline1_spread: vline1_spread.remove()
+                    if vline1_pnl: vline1_pnl.remove()
+                    
+                    # Create new lines
+                    vline1_main = ax_main.axvline(timestamp, color='red', linewidth=2, alpha=0.8, label='Line 1: Divergence')
+                    vline1_spread = ax_spread.axvline(timestamp, color='red', linewidth=2, alpha=0.8)
+                    vline1_pnl = ax_pnl.axvline(timestamp, color='red', linewidth=2, alpha=0.8)
+                    
+                    ax_main.legend()
+                    trade_state.active_line = 2
+                    print(f"✅ Line 1 placed at {timestamp.strftime('%H:%M:%S')} - Now click to place Line 2")
+                    
+                elif trade_state.active_line == 2:
+                    # Place line 2 (green - convergence point)
+                    trade_state.line2_timestamp = timestamp
+                    trade_state.line2_idx = idx
+                    
+                    # Remove old lines if they exist
+                    if vline2_main: vline2_main.remove()
+                    if vline2_spread: vline2_spread.remove()
+                    if vline2_pnl: vline2_pnl.remove()
+                    
+                    # Create new lines
+                    vline2_main = ax_main.axvline(timestamp, color='green', linewidth=2, alpha=0.8, label='Line 2: Convergence')
+                    vline2_spread = ax_spread.axvline(timestamp, color='green', linewidth=2, alpha=0.8)
+                    vline2_pnl = ax_pnl.axvline(timestamp, color='green', linewidth=2, alpha=0.8)
+                    
+                    ax_main.legend()
+                    trade_state.active_line = 1  # Reset for next round
+                    print(f"✅ Line 2 placed at {timestamp.strftime('%H:%M:%S')} - Calculating P&L...")
+                    
+                    # Calculate P&L
+                    calculate_pnl()
+                
+                fig.canvas.draw_idle()
+                
+            except Exception as e:
+                print(f"Error placing line: {e}")
     
     def on_release(event):
-        drag_state.dragging = False
+        if trade_state.dragging:
+            trade_state.dragging = False
+            trade_state.dragging_line = None
+            # Recalculate P&L if both lines are placed
+            if trade_state.line1_idx is not None and trade_state.line2_idx is not None:
+                calculate_pnl()
     
     def on_motion(event):
-        if drag_state.dragging and event.inaxes in [ax_main, ax_spread]:
-            update_vline(event)
+        nonlocal vline1_main, vline1_spread, vline1_pnl
+        nonlocal vline2_main, vline2_spread, vline2_pnl
+        
+        if not trade_state.dragging or event.xdata is None:
+            return
+        
+        if event.inaxes not in [ax_main, ax_spread, ax_pnl]:
+            return
+        
+        try:
+            x_date = pd.to_datetime(event.xdata, unit='D', origin='unix')
+            time_diffs = abs(df_combined.index - x_date)
+            idx = time_diffs.argmin()
+            timestamp = df_combined.index[idx]
+            
+            if trade_state.dragging_line == 1:
+                # Update line 1
+                trade_state.line1_timestamp = timestamp
+                trade_state.line1_idx = idx
+                
+                if vline1_main:
+                    vline1_main.set_xdata([timestamp, timestamp])
+                    vline1_spread.set_xdata([timestamp, timestamp])
+                    vline1_pnl.set_xdata([timestamp, timestamp])
+                
+            elif trade_state.dragging_line == 2:
+                # Update line 2
+                trade_state.line2_timestamp = timestamp
+                trade_state.line2_idx = idx
+                
+                if vline2_main:
+                    vline2_main.set_xdata([timestamp, timestamp])
+                    vline2_spread.set_xdata([timestamp, timestamp])
+                    vline2_pnl.set_xdata([timestamp, timestamp])
+            
+            fig.canvas.draw_idle()
+            
+        except Exception as e:
+            print(f"Error during drag: {e}")
     
-    def update_vline(event):
-        if event.xdata is None:
+    def update_hover(event):
+        if event.xdata is None or event.inaxes not in [ax_main, ax_spread]:
+            annotation_main.set_visible(False)
+            fig.canvas.draw_idle()
             return
         
         # Find nearest timestamp using a more robust method
@@ -122,12 +355,7 @@ def build_plot(df_combined):
             
             timestamp = df_combined.index[idx]
         except Exception as e:
-            print(f"Error finding nearest timestamp: {e}")
             return
-        
-        # Update vertical lines
-        vline_main.set_xdata([timestamp, timestamp])
-        vline_spread.set_xdata([timestamp, timestamp])
         
         # Get values at this timestamp
         row = df_combined.iloc[idx]
@@ -136,16 +364,14 @@ def build_plot(df_combined):
         bid_htx = row['bid_htx']
         ask_htx = row['ask_htx']
         
-        spread_bybit_to_htx_val = bid_htx - ask_bybit
-        spread_htx_to_bybit_val = bid_bybit - ask_htx
-        spread_bybit_to_htx_pct = (spread_bybit_to_htx_val / ask_bybit) * 100 if ask_bybit > 0 else 0
-        spread_htx_to_bybit_pct = (spread_htx_to_bybit_val / ask_htx) * 100 if ask_htx > 0 else 0
+        spread_abs_val = abs(bid_htx - bid_bybit)
         
         # Update main plot annotation
         text_main = (
             f'Time: {timestamp.strftime("%H:%M:%S")}\n'
-            f'Bybit - Bid: {bid_bybit:.6f}, Ask: {ask_bybit:.6f}\n'
-            f'HTX - Bid: {bid_htx:.6f}, Ask: {ask_htx:.6f}'
+            f'Bybit - Bid: {bid_bybit:.6f} USDC, Ask: {ask_bybit:.6f} USDC\n'
+            f'HTX - Bid: {bid_htx:.6f} USDT, Ask: {ask_htx:.6f} USDT\n'
+            f'Absolute Spread: {spread_abs_val:.6f}'
         )
         
         # Position annotation in main plot
@@ -154,25 +380,6 @@ def build_plot(df_combined):
         annotation_main.set_text(text_main)
         annotation_main.set_visible(True)
         
-        # Update spread plot annotation
-        profit_indicator_1 = '✅ PROFITABLE' if spread_bybit_to_htx_val > 0 else '❌ No arbitrage'
-        profit_indicator_2 = '✅ PROFITABLE' if spread_htx_to_bybit_val > 0 else '❌ No arbitrage'
-        
-        text_spread = (
-            f'Buy Bybit → Sell HTX:\n'
-            f'  Spread: {spread_bybit_to_htx_val:.6f} USDT ({spread_bybit_to_htx_pct:.3f}%)\n'
-            f'  {profit_indicator_1}\n'
-            f'\n'
-            f'Buy HTX → Sell Bybit:\n'
-            f'  Spread: {spread_htx_to_bybit_val:.6f} USDT ({spread_htx_to_bybit_pct:.3f}%)\n'
-            f'  {profit_indicator_2}'
-        )
-        
-        y_pos_spread = (ax_spread.get_ylim()[0] + ax_spread.get_ylim()[1]) / 2
-        annotation_spread.xy = (timestamp, y_pos_spread)
-        annotation_spread.set_text(text_spread)
-        annotation_spread.set_visible(True)
-        
         fig.canvas.draw_idle()
     
     # Connect events
@@ -180,21 +387,29 @@ def build_plot(df_combined):
     fig.canvas.mpl_connect('button_release_event', on_release)
     fig.canvas.mpl_connect('motion_notify_event', on_motion)
     
-    # Initialize with middle position
-    class FakeEvent:
-        def __init__(self, xdata, inaxes):
-            self.xdata = xdata
-            self.inaxes = inaxes
+    # Add hover event for tooltip
+    def on_hover(event):
+        update_hover(event)
     
-    middle_date = df_combined.index[len(df_combined)//2]
-    middle_xdata = (middle_date - pd.Timestamp("1970-01-01")) / pd.Timedelta('1D')
-    update_vline(FakeEvent(middle_xdata, ax_main))
+    fig.canvas.mpl_connect('motion_notify_event', on_hover)
     
     plt.tight_layout()
-    print("\n📊 Interactive Plot Controls:")
-    print("   - Click and drag the purple line to move it")
-    print("   - The yellow boxes show prices and spreads at that point in time")
-    print("   - Positive spread = profitable arbitrage opportunity\n")
+    print("\n" + "="*70)
+    print("📊 CONVERGENCE TRADING STRATEGY ANALYZER")
+    print("="*70)
+    print("\n🎯 INITIAL STATE:")
+    print(f"   HTX:   {trade_state.initial_usdt_htx} USDT + {trade_state.initial_xrp_htx} XRP")
+    print(f"   Bybit: {trade_state.initial_usdc_bybit} USDC + {trade_state.initial_xrp_bybit} XRP")
+    print("\n📝 INSTRUCTIONS:")
+    print("   1. Click to place RED LINE (Line 1) at maximum spread point")
+    print("   2. Click to place GREEN LINE (Line 2) at minimum spread point")
+    print("   3. The system will calculate your P&L from the convergence trade")
+    print("   4. You can drag lines to adjust positions and see P&L update")
+    print("\n💡 STRATEGY:")
+    print("   • Line 1: Sell XRP on expensive exchange, buy on cheap exchange")
+    print("   • Line 2: Reverse the trade to return to initial XRP positions")
+    print("   • Profit from the spread narrowing between the two lines")
+    print("\n" + "="*70 + "\n")
     plt.show()
 
 
