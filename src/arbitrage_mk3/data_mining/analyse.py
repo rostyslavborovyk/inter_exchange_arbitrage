@@ -56,7 +56,7 @@ def build_plot(df_combined):
     ax_main.grid(True, alpha=0.5)
     
     # Spread plot - show absolute spread
-    spread_abs = abs(df_combined['bid_htx'] - df_combined['bid_bybit'])
+    spread_abs = abs(df_combined['ask_htx'] - df_combined['bid_bybit'])
     
     ax_spread.plot(df_combined.index, spread_abs, label='Absolute Spread (|HTX - Bybit|)', color='purple', alpha=0.7)
     ax_spread.axhline(y=0, color='black', linestyle='--', alpha=0.5)
@@ -205,6 +205,13 @@ def build_plot(df_combined):
         
         # Position in upper left corner of P&L plot (fixed position)
         annotation_pnl.set_text(text_pnl)
+        
+        # Update background color based on P&L
+        if total_pnl > 0:
+            annotation_pnl.get_bbox_patch().set_facecolor('lightgreen')
+        else:
+            annotation_pnl.get_bbox_patch().set_facecolor('lightcoral')
+        
         annotation_pnl.set_visible(True)
 
         fig.canvas.draw_idle()
