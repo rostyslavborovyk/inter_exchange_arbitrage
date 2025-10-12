@@ -144,6 +144,10 @@ def build_plot(df_combined):
             usdc_bybit -= trade_amount * row1['ask_bybit']
             xrp_bybit += trade_amount
             trade1_direction = "Sell HTX, Buy Bybit"
+            trade1_htx_price = row1['bid_htx']
+            trade1_htx_action = "SELL"
+            trade1_bybit_price = row1['ask_bybit']
+            trade1_bybit_action = "BUY"
         else:
             # Bybit is more expensive - sell XRP on Bybit, buy on HTX
             # Sell on Bybit
@@ -153,6 +157,10 @@ def build_plot(df_combined):
             usdt_htx -= trade_amount * row1['ask_htx']
             xrp_htx += trade_amount
             trade1_direction = "Sell Bybit, Buy HTX"
+            trade1_htx_price = row1['ask_htx']
+            trade1_htx_action = "BUY"
+            trade1_bybit_price = row1['bid_bybit']
+            trade1_bybit_action = "SELL"
         
         # Trade 2: At minimum spread - reverse to return to initial XRP positions
         # Reverse the operation from Trade 1
@@ -165,6 +173,10 @@ def build_plot(df_combined):
             usdc_bybit += trade_amount * row2['bid_bybit']
             xrp_bybit -= trade_amount
             trade2_direction = "Buy HTX, Sell Bybit"
+            trade2_htx_price = row2['ask_htx']
+            trade2_htx_action = "BUY"
+            trade2_bybit_price = row2['bid_bybit']
+            trade2_bybit_action = "SELL"
         else:
             # Reverse: buy XRP on Bybit, sell on HTX
             # Buy on Bybit
@@ -174,6 +186,10 @@ def build_plot(df_combined):
             usdt_htx += trade_amount * row2['bid_htx']
             xrp_htx -= trade_amount
             trade2_direction = "Buy Bybit, Sell HTX"
+            trade2_htx_price = row2['bid_htx']
+            trade2_htx_action = "SELL"
+            trade2_bybit_price = row2['ask_bybit']
+            trade2_bybit_action = "BUY"
         
         # Calculate P&L (assuming USDT ≈ USDC for P&L calculation)
         usdt_change = usdt_htx - trade_state.initial_usdt_htx
@@ -183,19 +199,23 @@ def build_plot(df_combined):
         
         total_pnl = usdt_change + usdc_change  # Approximate P&L
         
+        # Calculate spreads for display
+        spread1 = abs(trade1_htx_price - trade1_bybit_price)
+        spread2 = abs(trade2_htx_price - trade2_bybit_price)
+        
         # Update P&L annotation
         text_pnl = (
             f'CONVERGENCE TRADE P&L\n'
             f'\n'
             f'   Line 1 (Divergence) @ {trade_state.line1_timestamp.strftime("%H:%M:%S")}\n'
             f'   Action: {trade1_direction}\n'
-            f'   HTX Price: {row1["bid_htx"]:.6f} USDT | Bybit Price: {row1["bid_bybit"]:.6f} USDC\n'
-            f'   Spread: {abs(row1["bid_htx"] - row1["bid_bybit"]):.6f}\n'
+            f'   HTX: {trade1_htx_action} @ {trade1_htx_price:.6f} USDT | Bybit: {trade1_bybit_action} @ {trade1_bybit_price:.6f} USDC\n'
+            f'   Spread: {spread1:.6f}\n'
             f'\n'
             f'   Line 2 (Convergence) @ {trade_state.line2_timestamp.strftime("%H:%M:%S")}\n'
             f'   Action: {trade2_direction}\n'
-            f'   HTX Price: {row2["bid_htx"]:.6f} USDT | Bybit Price: {row2["bid_bybit"]:.6f} USDC\n'
-            f'   Spread: {abs(row2["bid_htx"] - row2["bid_bybit"]):.6f}\n'
+            f'   HTX: {trade2_htx_action} @ {trade2_htx_price:.6f} USDT | Bybit: {trade2_bybit_action} @ {trade2_bybit_price:.6f} USDC\n'
+            f'   Spread: {spread2:.6f}\n'
             f'\n'
             f'   FINAL BALANCES:\n'
             f'   HTX:   {usdt_htx:.2f} USDT ({usdt_change:+.4f}), {xrp_htx:.2f} XRP ({xrp_htx_change:+.2f})\n'
