@@ -334,14 +334,15 @@ async def main() -> None:
     print("=" * 70)
     
     # List of symbols to collect
-    symbols = ["DOT"]  # Can be extended: ["AAVE", "ADA", "APT", "AVAX", "CRV", "DOGE", "DOT"]
-    
+    symbols = ["AVAX"]  # Can be extended: ["AAVE", "ADA", "APT", "AVAX", "CRV", "DOGE", "DOT"]
+    duration = 60
+
     for symbol in symbols:
         print(f"\n🎯 Starting collection for {symbol}...")
         
         # Create collector with 120 second (2 minute) duration
-        collector = OrderbookCollectorWebSocket(duration=20)
-        
+        collector = OrderbookCollectorWebSocket(duration=duration)
+
         # Run collection
         await collector.run_exchanges(symbol)
         

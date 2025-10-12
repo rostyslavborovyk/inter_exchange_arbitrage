@@ -535,7 +535,7 @@ def build_plot(df_combined):
 
 def main():
     path = pathlib.Path("data")
-    slug = "2025-10-12T16:12:42"
+    slug = "2025-10-11T20:34:55"
     df_paths = path.glob(f"**/{slug}*")
 
     dfs = [get_df(path) for path in df_paths]
