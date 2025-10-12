@@ -91,13 +91,14 @@ class OrderbookCollectorWebSocket:
                 async with websockets.connect(self._htx_ws_url) as ws:
                     print(f"✅ [HTX] Connected")
                     
-                    # Subscribe to order book depth updates
+                    # Subscribe to BBO (Best Bid/Offer) for real-time updates
+                    # Note: BBO is much faster than depth.step0 (10-100+ updates/sec vs 1/sec)
                     sub_msg = {
-                        "sub": f"market.{symbol.lower()}usdt.depth.step0",
-                        "id": f"{symbol}-depth"
+                        "sub": f"market.{symbol.lower()}usdt.bbo",
+                        "id": f"{symbol}-bbo"
                     }
                     await ws.send(json.dumps(sub_msg))
-                    print(f"📊 [HTX] Subscribed to {symbol}/USDT depth")
+                    print(f"📊 [HTX] Subscribed to {symbol}/USDT BBO (Best Bid/Offer)")
                     
                     # Handle incoming messages
                     async for message in ws:
@@ -105,8 +106,6 @@ class OrderbookCollectorWebSocket:
                             break
                         
                         try:
-                            start = time.time()
-                            
                             # HTX sends gzip compressed data
                             data = json.loads(gzip.decompress(message).decode('utf-8'))
                             
@@ -115,18 +114,36 @@ class OrderbookCollectorWebSocket:
                                 await ws.send(json.dumps({'pong': data['ping']}))
                                 continue
                             
-                            # Handle order book updates
+                            # Handle order book updates (BBO format)
                             if 'ch' in data and 'tick' in data:
                                 tick = data['tick']
                                 
                                 # Extract timestamp and order book data
                                 ts = tick.get('ts', time.time() * 1000) / 1000
                                 
-                                # Get current values (may be None for incremental updates)
-                                current_bid = tick['bids'][0][0] if tick.get('bids') else None
-                                current_bid_size = tick['bids'][0][1] if tick.get('bids') else None
-                                current_ask = tick['asks'][0][0] if tick.get('asks') else None
-                                current_ask_size = tick['asks'][0][1] if tick.get('asks') else None
+                                # BBO format: { "bid": price, "bidSize": size, "ask": price, "askSize": size }
+                                # Also supports legacy array format: bids/asks arrays
+                                current_bid = None
+                                current_bid_size = None
+                                current_ask = None
+                                current_ask_size = None
+                                
+                                # Try BBO format first (single best bid/ask)
+                                if 'bid' in tick:
+                                    current_bid = tick.get('bid')
+                                    current_bid_size = tick.get('bidSize')
+                                elif tick.get('bids'):
+                                    # Fallback to array format
+                                    current_bid = tick['bids'][0][0]
+                                    current_bid_size = tick['bids'][0][1]
+                                
+                                if 'ask' in tick:
+                                    current_ask = tick.get('ask')
+                                    current_ask_size = tick.get('askSize')
+                                elif tick.get('asks'):
+                                    # Fallback to array format
+                                    current_ask = tick['asks'][0][0]
+                                    current_ask_size = tick['asks'][0][1]
                                 
                                 # Update last known values (forward-fill)
                                 if current_bid is not None:
@@ -292,16 +309,14 @@ class OrderbookCollectorWebSocket:
         print(f"   Slug: {self._slug}")
         print(f"{'='*70}\n")
         
-        # # Run both exchange collectors concurrently
-        # tasks = [
-        #     asyncio.create_task(self._connect_htx(symbol)),
-        #     asyncio.create_task(self._connect_bybit(symbol))
-        # ]
-        #
-        # # Wait for collection to complete
-        # await asyncio.gather(*tasks, return_exceptions=True)
+        # Run both exchange collectors concurrently
+        tasks = [
+            asyncio.create_task(self._connect_htx(symbol)),
+            asyncio.create_task(self._connect_bybit(symbol))
+        ]
 
-        await self._connect_htx(symbol)
+        # Wait for collection to complete
+        await asyncio.gather(*tasks, return_exceptions=True)
 
         self._running = False
         
