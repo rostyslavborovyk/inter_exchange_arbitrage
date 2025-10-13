@@ -12,10 +12,20 @@ from arbitrage_mk3.exchanges import CustomHTXAsync, CustomBYBITAsync, CustomBina
 
 
 class OrderbookCollector:
-    def __init__(self, duration: int = 1200):
+    def __init__(self, duration: int = 1200, exchange1_name: str = "exchange1", exchange2_name: str = "exchange2"):
+        """
+        Initialize the order book collector.
+        
+        Args:
+            duration: Collection duration in seconds (default: 1200 = 20 minutes)
+            exchange1_name: Name for the first exchange (used in filenames)
+            exchange2_name: Name for the second exchange (used in filenames)
+        """
         self._slug = datetime.datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
         self._duration = duration
         self._server_timestamp = True
+        self._exchange1_name = exchange1_name
+        self._exchange2_name = exchange2_name
 
         self.save_slug()
 
@@ -79,36 +89,88 @@ class OrderbookCollector:
                 data = []
                 print(f"{self._duration - time.time() + start_time:.1f} more seconds...")
 
-    async def run_exchanges(self, symbol: str, htx_exchange: Exchange, binance_exchange: Exchange) -> None:
+    async def run_exchanges(self, symbol: str, exchange1: Exchange, exchange2: Exchange) -> None:
+        """
+        Run order book collection for both exchanges concurrently.
+        
+        Args:
+            symbol: Trading symbol (e.g., "BTC", "XRP")
+            exchange1: First CCXT exchange instance
+            exchange2: Second CCXT exchange instance
+        """
         await asyncio.gather(*[
-            self.run("htx", htx_exchange, symbol),
-            self.run("binance", binance_exchange, symbol),
+            self.run(self._exchange1_name, exchange1, symbol),
+            self.run(self._exchange2_name, exchange2, symbol),
         ])
 
 async def main(
     htx_exchange: CustomHTXAsync = Provide[Container.htx_exchange_async],
-    binance_exchange_async: CustomBinanceAsync = Provide[Container.binance_exchange_async],
+    bybit_exchange: CustomBYBITAsync = Provide[Container.bybit_exchange_async],
+    binance_exchange: CustomBinanceAsync = Provide[Container.binance_exchange_async],
 ) -> None:
-    print("Started warmup...")
-    start = time.time()
-    interval = 60
+    """
+    Main entry point for HTTP-based order book collection.
+    
+    Configure the exchanges and symbols you want to collect below.
+    """
+    print("="*70)
+    print("🔥 HTTP Order Book Collector")
+    print("="*70)
+    
+    # ====== CONFIGURATION ======
+    # Choose which exchanges to use (uncomment the pair you want)
+    exchange1 = htx_exchange
+    # exchange2 = bybit_exchange
+    exchange2 = binance_exchange
 
-    await asyncio.gather(htx_exchange.fetch_markets(), binance_exchange_async.fetch_markets())
+    # Alternative configurations:
+    # exchange1, exchange1_name = htx_exchange, "htx"
+    # exchange2, exchange2_name = binance_exchange, "binance"
+    
+    # exchange1, exchange1_name = bybit_exchange, "bybit"
+    # exchange2, exchange2_name = binance_exchange, "binance"
+    
+    # Symbols to collect
+    symbols = ["BTC"]  # Can be extended: ["AAVE", "ADA", "APT", "AVAX", "CRV", "DOGE", "DOT"]
+    
+    # Collection duration in seconds
+    duration = 60
+    # ===========================
+    
+    print(f"\n📊 Configuration:")
+    print(f"   Exchange 1: {exchange1.id}")
+    print(f"   Exchange 2: {exchange2.id}")
+    print(f"   Symbols: {symbols}")
+    print(f"   Duration: {duration} seconds ({duration/60:.1f} minutes)")
+    print()
+    
+    print("🔄 Started warmup...")
+    start = time.time()
+
+    await asyncio.gather(exchange1.fetch_markets(), exchange2.fetch_markets())
 
     time_spent = time.time() - start
-    print(f"Warmup completed, time spent: {time_spent}")
+    print(f"✅ Warmup completed, time spent: {time_spent:.2f}s\n")
 
-    # symbols = ["AAVE", "ADA", "APT", "AVAX", "CRV", "DOGE", "DOT"]
-    symbols = ["BTC"]
     for s in symbols:
-        print("Symbol warmup ", s)
+        print(f"🎯 Symbol warmup for {s}...")
         await asyncio.gather(
-            htx_exchange.fetch_order_book(htx_exchange.get_pair(s), limit=5),
-            binance_exchange_async.fetch_order_book(binance_exchange_async.get_pair(s), limit=5)
+            exchange1.fetch_order_book(exchange1.get_pair(s), limit=5),
+            exchange2.fetch_order_book(exchange2.get_pair(s), limit=5)
         )
 
-        print(f"==== started scanning {s} ====")
-        await OrderbookCollector(interval).run_exchanges(s, htx_exchange, binance_exchange_async)
+        print(f"{'='*70}")
+        print(f"🚀 Started scanning {s}")
+        print(f"{'='*70}\n")
+        
+        collector = OrderbookCollector(duration, exchange1.id, exchange2.id)
+        await collector.run_exchanges(s, exchange1, exchange2)
+        
+        print(f"\n✅ Completed {s}\n")
+    
+    print("="*70)
+    print("🏁 All collections completed!")
+    print("="*70)
 
 
 # todo: maybe sum the top offers from order book until it is greater than some amount. To avoid low volume best offers

@@ -5,31 +5,250 @@ import gzip
 import json
 import pathlib
 import time
+from abc import ABC, abstractmethod
 from typing import Any
 
 import websockets
 
 
+class ExchangeWebSocketAdapter(ABC):
+    """Abstract base class for exchange-specific WebSocket adapters."""
+    
+    def __init__(self, symbol: str):
+        """
+        Initialize the adapter.
+        
+        Args:
+            symbol: Trading symbol (e.g., "XRP", "BTC")
+        """
+        self.symbol = symbol
+        self.last_bid = None
+        self.last_bid_size = None
+        self.last_ask = None
+        self.last_ask_size = None
+    
+    @abstractmethod
+    def get_ws_url(self) -> str:
+        """Return the WebSocket URL for this exchange."""
+        pass
+    
+    @abstractmethod
+    def get_subscription_message(self) -> dict:
+        """Return the subscription message for order book updates."""
+        pass
+    
+    @abstractmethod
+    async def handle_message(self, message: bytes | str) -> tuple[float, float | None, float | None, float | None, float | None] | None:
+        """
+        Handle incoming WebSocket message.
+        
+        Returns:
+            Tuple of (timestamp, bid, bid_size, ask, ask_size) or None if not an order book update
+        """
+        pass
+    
+    @abstractmethod
+    def get_pair_name(self) -> str:
+        """Return the formatted pair name for this exchange."""
+        pass
+
+
+class HTXWebSocketAdapter(ExchangeWebSocketAdapter):
+    """HTX (Huobi) WebSocket adapter."""
+    
+    def get_ws_url(self) -> str:
+        return "wss://api.huobi.pro/ws"
+    
+    def get_subscription_message(self) -> dict:
+        return {
+            "sub": f"market.{self.symbol.lower()}usdt.bbo",
+            "id": f"{self.symbol}-bbo"
+        }
+    
+    async def handle_message(self, message: bytes | str) -> tuple[float, float | None, float | None, float | None, float | None] | None:
+        try:
+            # HTX sends gzip compressed data
+            data = json.loads(gzip.decompress(message).decode('utf-8'))
+            
+            # Handle order book updates (BBO format)
+            if 'ch' in data and 'tick' in data:
+                tick = data['tick']
+                
+                # Extract timestamp and order book data
+                ts = tick.get('ts', time.time() * 1000) / 1000
+                
+                current_bid = None
+                current_bid_size = None
+                current_ask = None
+                current_ask_size = None
+                
+                # Try BBO format first (single best bid/ask)
+                if 'bid' in tick:
+                    current_bid = tick.get('bid')
+                    current_bid_size = tick.get('bidSize')
+                elif tick.get('bids'):
+                    current_bid = tick['bids'][0][0]
+                    current_bid_size = tick['bids'][0][1]
+                
+                if 'ask' in tick:
+                    current_ask = tick.get('ask')
+                    current_ask_size = tick.get('askSize')
+                elif tick.get('asks'):
+                    current_ask = tick['asks'][0][0]
+                    current_ask_size = tick['asks'][0][1]
+                
+                # Update last known values (forward-fill)
+                if current_bid is not None:
+                    self.last_bid = current_bid
+                    self.last_bid_size = current_bid_size
+                if current_ask is not None:
+                    self.last_ask = current_ask
+                    self.last_ask_size = current_ask_size
+                
+                # Use last known values if current is None
+                highest_bid = current_bid if current_bid is not None else self.last_bid
+                bid_size = current_bid_size if current_bid_size is not None else self.last_bid_size
+                lowest_ask = current_ask if current_ask is not None else self.last_ask
+                ask_size = current_ask_size if current_ask_size is not None else self.last_ask_size
+                
+                return (ts, highest_bid, bid_size, lowest_ask, ask_size)
+            
+            # Handle ping
+            if 'ping' in data:
+                return None  # Signal to send pong
+        
+        except Exception as e:
+            raise e
+        
+        return None
+    
+    def get_pair_name(self) -> str:
+        return f"{self.symbol}/USDT"
+
+
+class BybitWebSocketAdapter(ExchangeWebSocketAdapter):
+    """Bybit WebSocket adapter."""
+    
+    def get_ws_url(self) -> str:
+        return "wss://stream.bybit.com/v5/public/spot"
+    
+    def get_subscription_message(self) -> dict:
+        return {
+            "op": "subscribe",
+            "args": [f"orderbook.50.{self.symbol}USDC"]
+        }
+    
+    async def handle_message(self, message: bytes | str) -> tuple[float, float | None, float | None, float | None, float | None] | None:
+        try:
+            data = json.loads(message)
+            
+            # Handle order book updates
+            if data.get('topic', '').startswith('orderbook'):
+                orderbook_data = data.get('data', {})
+                
+                # Extract timestamp and order book data
+                ts = orderbook_data.get('t', time.time() * 1000) / 1000
+                
+                bids = orderbook_data.get('b', [])
+                asks = orderbook_data.get('a', [])
+                
+                # Get current values (may be None for incremental updates)
+                current_bid = float(bids[0][0]) if bids else None
+                current_bid_size = float(bids[0][1]) if bids else None
+                current_ask = float(asks[0][0]) if asks else None
+                current_ask_size = float(asks[0][1]) if asks else None
+                
+                # Update last known values (forward-fill)
+                if current_bid is not None:
+                    self.last_bid = current_bid
+                    self.last_bid_size = current_bid_size
+                if current_ask is not None:
+                    self.last_ask = current_ask
+                    self.last_ask_size = current_ask_size
+                
+                # Use last known values if current is None
+                highest_bid = current_bid if current_bid is not None else self.last_bid
+                bid_size = current_bid_size if current_bid_size is not None else self.last_bid_size
+                lowest_ask = current_ask if current_ask is not None else self.last_ask
+                ask_size = current_ask_size if current_ask_size is not None else self.last_ask_size
+                
+                return (ts, highest_bid, bid_size, lowest_ask, ask_size)
+            
+            # Handle pings
+            if data.get('op') == 'ping':
+                return None  # Signal to send pong
+        
+        except Exception as e:
+            raise e
+        
+        return None
+    
+    def get_pair_name(self) -> str:
+        return f"{self.symbol}/USDC"
+
+
+class BinanceWebSocketAdapter(ExchangeWebSocketAdapter):
+    """Binance WebSocket adapter."""
+    
+    def get_ws_url(self) -> str:
+        return f"wss://stream.binance.com:9443/ws/{self.symbol.lower()}usdt@bookTicker"
+    
+    def get_subscription_message(self) -> dict:
+        # Binance doesn't need explicit subscription for bookTicker stream
+        return {}
+    
+    async def handle_message(self, message: bytes | str) -> tuple[float, float | None, float | None, float | None, float | None] | None:
+        try:
+            data = json.loads(message)
+            
+            # Handle book ticker updates
+            if 'e' in data and data['e'] == 'bookTicker':
+                ts = data.get('E', time.time() * 1000) / 1000
+                
+                current_bid = float(data['b']) if 'b' in data else None
+                current_bid_size = float(data['B']) if 'B' in data else None
+                current_ask = float(data['a']) if 'a' in data else None
+                current_ask_size = float(data['A']) if 'A' in data else None
+                
+                # Update last known values
+                if current_bid is not None:
+                    self.last_bid = current_bid
+                    self.last_bid_size = current_bid_size
+                if current_ask is not None:
+                    self.last_ask = current_ask
+                    self.last_ask_size = current_ask_size
+                
+                return (ts, current_bid, current_bid_size, current_ask, current_ask_size)
+        
+        except Exception as e:
+            raise e
+        
+        return None
+    
+    def get_pair_name(self) -> str:
+        return f"{self.symbol}/USDT"
+
+
 class OrderbookCollectorWebSocket:
     """Collects order book data from exchanges using WebSocket connections."""
     
-    def __init__(self, duration: int = 1200):
+    def __init__(self, duration: int = 1200, exchange1_name: str = "exchange1", exchange2_name: str = "exchange2"):
         """
         Initialize the order book collector.
         
         Args:
             duration: Collection duration in seconds (default: 1200 = 20 minutes)
+            exchange1_name: Name for the first exchange (used in filenames)
+            exchange2_name: Name for the second exchange (used in filenames)
         """
         self._slug = datetime.datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
         self._duration = duration
-        
-        # WebSocket URLs
-        self._htx_ws_url = "wss://api.huobi.pro/ws"
-        self._bybit_ws_url = "wss://stream.bybit.com/v5/public/spot"
+        self._exchange1_name = exchange1_name
+        self._exchange2_name = exchange2_name
         
         # Data buffers for each exchange
-        self._htx_data: list[list[Any]] = []
-        self._bybit_data: list[list[Any]] = []
+        self._exchange1_data: list[list[Any]] = []
+        self._exchange2_data: list[list[Any]] = []
         
         # Collection state
         self._running = False
@@ -67,38 +286,30 @@ class OrderbookCollectorWebSocket:
             for line in data:
                 f.write(",".join([str(item) for item in line]) + "\n")
     
-    async def _connect_htx(self, symbol: str) -> None:
+    async def _connect_exchange(self, exchange_name: str, adapter: ExchangeWebSocketAdapter) -> None:
         """
-        Connect to HTX WebSocket and collect order book data.
+        Connect to exchange WebSocket and collect order book data.
         
         Args:
-            symbol: Trading symbol (e.g., "XRP")
+            exchange_name: Name of the exchange (for logging and file saving)
+            adapter: Exchange-specific WebSocket adapter
         """
         # Initialize data with header
-        self._htx_data = [['timestamp', 'highest_bid', 'bid_size', 'lowest_ask', 'ask_size']]
-        
-        # Track last known values for forward-fill
-        last_bid = None
-        last_bid_size = None
-        last_ask = None
-        last_ask_size = None
+        data = [['timestamp', 'highest_bid', 'bid_size', 'lowest_ask', 'ask_size']]
         
         it = 0
         
         while self._running and (time.time() - self._start_time < self._duration):
             try:
-                print(f"🔌 [HTX] Connecting to WebSocket for {symbol}...")
-                async with websockets.connect(self._htx_ws_url) as ws:
-                    print(f"✅ [HTX] Connected")
+                print(f"🔌 [{exchange_name}] Connecting to WebSocket for {adapter.symbol}...")
+                async with websockets.connect(adapter.get_ws_url()) as ws:
+                    print(f"✅ [{exchange_name}] Connected")
                     
-                    # Subscribe to BBO (Best Bid/Offer) for real-time updates
-                    # Note: BBO is much faster than depth.step0 (10-100+ updates/sec vs 1/sec)
-                    sub_msg = {
-                        "sub": f"market.{symbol.lower()}usdt.bbo",
-                        "id": f"{symbol}-bbo"
-                    }
-                    await ws.send(json.dumps(sub_msg))
-                    print(f"📊 [HTX] Subscribed to {symbol}/USDT BBO (Best Bid/Offer)")
+                    # Subscribe to order book updates
+                    sub_msg = adapter.get_subscription_message()
+                    if sub_msg:  # Some exchanges (like Binance) don't need subscription
+                        await ws.send(json.dumps(sub_msg))
+                        print(f"📊 [{exchange_name}] Subscribed to {adapter.get_pair_name()}")
                     
                     # Handle incoming messages
                     async for message in ws:
@@ -106,213 +317,75 @@ class OrderbookCollectorWebSocket:
                             break
                         
                         try:
-                            # HTX sends gzip compressed data
-                            data = json.loads(gzip.decompress(message).decode('utf-8'))
+                            result = await adapter.handle_message(message)
                             
-                            # Handle ping
-                            if 'ping' in data:
-                                await ws.send(json.dumps({'pong': data['ping']}))
+                            # Handle pings (None result signals ping)
+                            if result is None:
+                                # Check if it's a ping by looking at the original message
+                                try:
+                                    msg_data = json.loads(gzip.decompress(message).decode('utf-8') if isinstance(message, bytes) and message[:2] == b'\x1f\x8b' else message)
+                                    if 'ping' in msg_data:
+                                        await ws.send(json.dumps({'pong': msg_data['ping']}))
+                                    elif msg_data.get('op') == 'ping':
+                                        await ws.send(json.dumps({'op': 'pong'}))
+                                except:
+                                    pass
                                 continue
                             
-                            # Handle order book updates (BBO format)
-                            if 'ch' in data and 'tick' in data:
-                                tick = data['tick']
-                                
-                                # Extract timestamp and order book data
-                                ts = tick.get('ts', time.time() * 1000) / 1000
-                                
-                                # BBO format: { "bid": price, "bidSize": size, "ask": price, "askSize": size }
-                                # Also supports legacy array format: bids/asks arrays
-                                current_bid = None
-                                current_bid_size = None
-                                current_ask = None
-                                current_ask_size = None
-                                
-                                # Try BBO format first (single best bid/ask)
-                                if 'bid' in tick:
-                                    current_bid = tick.get('bid')
-                                    current_bid_size = tick.get('bidSize')
-                                elif tick.get('bids'):
-                                    # Fallback to array format
-                                    current_bid = tick['bids'][0][0]
-                                    current_bid_size = tick['bids'][0][1]
-                                
-                                if 'ask' in tick:
-                                    current_ask = tick.get('ask')
-                                    current_ask_size = tick.get('askSize')
-                                elif tick.get('asks'):
-                                    # Fallback to array format
-                                    current_ask = tick['asks'][0][0]
-                                    current_ask_size = tick['asks'][0][1]
-                                
-                                # Update last known values (forward-fill)
-                                if current_bid is not None:
-                                    last_bid = current_bid
-                                    last_bid_size = current_bid_size
-                                if current_ask is not None:
-                                    last_ask = current_ask
-                                    last_ask_size = current_ask_size
-                                
-                                # Use last known values if current is None
-                                highest_bid = current_bid if current_bid is not None else last_bid
-                                bid_size = current_bid_size if current_bid_size is not None else last_bid_size
-                                lowest_ask = current_ask if current_ask is not None else last_ask
-                                ask_size = current_ask_size if current_ask_size is not None else last_ask_size
-                                
-                                self._htx_data.append([ts, highest_bid, bid_size, lowest_ask, ask_size])
-                                
-                                print(f"[HTX] it {it}")
-                                it += 1
-                                
-                                # Save data in batches
-                                if len(self._htx_data) >= 10:
-                                    self.save_to_file("htx", f"{symbol}/USDT", self._htx_data)
-                                    self._htx_data = []
-                                    remaining = self._duration - (time.time() - self._start_time)
-                                    print(f"[HTX] {remaining:.1f} more seconds...")
+                            # Add data point
+                            ts, bid, bid_size, ask, ask_size = result
+                            data.append([ts, bid, bid_size, ask, ask_size])
+                            
+                            print(f"[{exchange_name}] it {it}")
+                            it += 1
+                            
+                            # Save data in batches
+                            if len(data) >= 10:
+                                self.save_to_file(exchange_name, adapter.get_pair_name(), data)
+                                data = []
+                                remaining = self._duration - (time.time() - self._start_time)
+                                print(f"[{exchange_name}] {remaining:.1f} more seconds...")
                         
                         except Exception as e:
-                            print(f"⚠️  [HTX] Message processing error: {e}")
+                            print(f"⚠️  [{exchange_name}] Message processing error: {e}")
                             continue
             
             except websockets.exceptions.ConnectionClosed:
-                print(f"⚠️  [HTX] Connection closed, reconnecting in 2s...")
+                print(f"⚠️  [{exchange_name}] Connection closed, reconnecting in 2s...")
                 await asyncio.sleep(2)
             except Exception as e:
-                print(f"❌ [HTX] Error: {e}, reconnecting in 2s...")
+                print(f"❌ [{exchange_name}] Error: {e}, reconnecting in 2s...")
                 await asyncio.sleep(2)
         
         # Save remaining data
-        if len(self._htx_data) > 1:  # More than just header
-            self.save_to_file("htx", f"{symbol}/USDT", self._htx_data)
+        if len(data) > 1:  # More than just header
+            self.save_to_file(exchange_name, adapter.get_pair_name(), data)
         
-        print(f"✅ [HTX] Collection completed for {symbol}")
+        print(f"✅ [{exchange_name}] Collection completed for {adapter.symbol}")
     
-    async def _connect_bybit(self, symbol: str) -> None:
+    async def run_exchanges(self, adapter1: ExchangeWebSocketAdapter, adapter2: ExchangeWebSocketAdapter) -> None:
         """
-        Connect to Bybit WebSocket and collect order book data.
+        Run order book collection for both exchanges concurrently.
         
         Args:
-            symbol: Trading symbol (e.g., "XRP")
-        """
-        # Initialize data with header
-        self._bybit_data = [['timestamp', 'highest_bid', 'bid_size', 'lowest_ask', 'ask_size']]
-        
-        # Track last known values for forward-fill
-        last_bid = None
-        last_bid_size = None
-        last_ask = None
-        last_ask_size = None
-        
-        it = 0
-        
-        while self._running and (time.time() - self._start_time < self._duration):
-            try:
-                print(f"🔌 [Bybit] Connecting to WebSocket for {symbol}...")
-                async with websockets.connect(self._bybit_ws_url) as ws:
-                    print(f"✅ [Bybit] Connected")
-                    
-                    # Subscribe to order book depth updates
-                    sub_msg = {
-                        "op": "subscribe",
-                        "args": [f"orderbook.50.{symbol}USDC"]
-                    }
-                    await ws.send(json.dumps(sub_msg))
-                    print(f"📊 [Bybit] Subscribed to {symbol}/USDC depth")
-                    
-                    # Handle incoming messages
-                    async for message in ws:
-                        if not self._running or (time.time() - self._start_time >= self._duration):
-                            break
-                        
-                        try:
-                            data = json.loads(message)
-                            
-                            # Handle pings
-                            if data.get('op') == 'ping':
-                                await ws.send(json.dumps({'op': 'pong'}))
-                                continue
-                            
-                            # Handle order book updates
-                            if data.get('topic', '').startswith('orderbook'):
-                                orderbook_data = data.get('data', {})
-                                
-                                # Extract timestamp and order book data
-                                ts = orderbook_data.get('t', time.time() * 1000) / 1000
-                                
-                                bids = orderbook_data.get('b', [])
-                                asks = orderbook_data.get('a', [])
-                                
-                                # Get current values (may be None for incremental updates)
-                                current_bid = float(bids[0][0]) if bids else None
-                                current_bid_size = float(bids[0][1]) if bids else None
-                                current_ask = float(asks[0][0]) if asks else None
-                                current_ask_size = float(asks[0][1]) if asks else None
-                                
-                                # Update last known values (forward-fill)
-                                if current_bid is not None:
-                                    last_bid = current_bid
-                                    last_bid_size = current_bid_size
-                                if current_ask is not None:
-                                    last_ask = current_ask
-                                    last_ask_size = current_ask_size
-                                
-                                # Use last known values if current is None
-                                highest_bid = current_bid if current_bid is not None else last_bid
-                                bid_size = current_bid_size if current_bid_size is not None else last_bid_size
-                                lowest_ask = current_ask if current_ask is not None else last_ask
-                                ask_size = current_ask_size if current_ask_size is not None else last_ask_size
-                                
-                                self._bybit_data.append([ts, highest_bid, bid_size, lowest_ask, ask_size])
-                                
-                                print(f"[Bybit] it {it}")
-                                it += 1
-                                
-                                # Save data in batches
-                                if len(self._bybit_data) >= 10:
-                                    self.save_to_file("bybit", f"{symbol}/USDC", self._bybit_data)
-                                    self._bybit_data = []
-                                    remaining = self._duration - (time.time() - self._start_time)
-                                    print(f"[Bybit] {remaining:.1f} more seconds...")
-                        
-                        except Exception as e:
-                            print(f"⚠️  [Bybit] Message processing error: {e}")
-                            continue
-            
-            except websockets.exceptions.ConnectionClosed:
-                print(f"⚠️  [Bybit] Connection closed, reconnecting in 2s...")
-                await asyncio.sleep(2)
-            except Exception as e:
-                print(f"❌ [Bybit] Error: {e}, reconnecting in 2s...")
-                await asyncio.sleep(2)
-        
-        # Save remaining data
-        if len(self._bybit_data) > 1:  # More than just header
-            self.save_to_file("bybit", f"{symbol}/USDC", self._bybit_data)
-        
-        print(f"✅ [Bybit] Collection completed for {symbol}")
-    
-    async def run_exchanges(self, symbol: str) -> None:
-        """
-        Run order book collection for both exchanges.
-        
-        Args:
-            symbol: Trading symbol (e.g., "XRP")
+            adapter1: First exchange WebSocket adapter
+            adapter2: Second exchange WebSocket adapter
         """
         self._running = True
         self._start_time = time.time()
         
         print(f"\n{'='*70}")
         print(f"🚀 Starting WebSocket Order Book Collection")
-        print(f"   Symbol: {symbol}")
+        print(f"   Exchanges: {self._exchange1_name} & {self._exchange2_name}")
+        print(f"   Symbol: {adapter1.symbol}")
         print(f"   Duration: {self._duration} seconds ({self._duration/60:.1f} minutes)")
         print(f"   Slug: {self._slug}")
         print(f"{'='*70}\n")
         
         # Run both exchange collectors concurrently
         tasks = [
-            asyncio.create_task(self._connect_htx(symbol)),
-            asyncio.create_task(self._connect_bybit(symbol))
+            asyncio.create_task(self._connect_exchange(self._exchange1_name, adapter1)),
+            asyncio.create_task(self._connect_exchange(self._exchange2_name, adapter2))
         ]
 
         # Wait for collection to complete
@@ -321,36 +394,75 @@ class OrderbookCollectorWebSocket:
         self._running = False
         
         print(f"\n{'='*70}")
-        print(f"✅ Collection completed for {symbol}")
+        print(f"✅ Collection completed for {adapter1.symbol}")
         print(f"   Total time: {time.time() - self._start_time:.1f} seconds")
-        print(f"   Data saved to: data/htx/{self._slug}_{symbol.lower()}_usdt.csv")
-        print(f"   Data saved to: data/bybit/{self._slug}_{symbol.lower()}_usdc.csv")
+        pair1_name = adapter1.get_pair_name().replace("/", "_").lower()
+        pair2_name = adapter2.get_pair_name().replace("/", "_").lower()
+        print(f"   Data saved to: data/{self._exchange1_name}/{self._slug}_{pair1_name}.csv")
+        print(f"   Data saved to: data/{self._exchange2_name}/{self._slug}_{pair2_name}.csv")
         print(f"{'='*70}\n")
 
 
 async def main() -> None:
-    """Main entry point for the WebSocket order book collector."""
-    print("🔥 WebSocket Order Book Collector")
-    print("=" * 70)
+    """
+    Main entry point for the WebSocket order book collector.
     
-    # List of symbols to collect
-    symbols = ["BTC"]  # Can be extended: ["AAVE", "ADA", "APT", "AVAX", "CRV", "DOGE", "DOT"]
-    duration = 300
+    Configure the exchanges and symbols you want to collect below.
+    """
+    print("="*70)
+    print("🔥 WebSocket Order Book Collector")
+    print("="*70)
+    
+    # ====== CONFIGURATION ======
+    # Choose which exchange adapters to use
+    # Available adapters: HTXWebSocketAdapter, BybitWebSocketAdapter, BinanceWebSocketAdapter
+    
+    adapter1_class = HTXWebSocketAdapter
+    exchange1_name = "htx"
+    
+    adapter2_class = BybitWebSocketAdapter
+    exchange2_name = "bybit"
+    
+    # Alternative configurations:
+    # adapter1_class, exchange1_name = HTXWebSocketAdapter, "htx"
+    # adapter2_class, exchange2_name = BinanceWebSocketAdapter, "binance"
+    
+    # adapter1_class, exchange1_name = BybitWebSocketAdapter, "bybit"
+    # adapter2_class, exchange2_name = BinanceWebSocketAdapter, "binance"
+    
+    # Symbols to collect
+    symbols = ["BTC"]  # Can be extended: ["AAVE", "ADA", "APT", "AVAX", "CRV", "DOGE", "DOT", "XRP"]
+    
+    # Collection duration in seconds
+    duration = 300  # 5 minutes
+    # ===========================
+    
+    print(f"\n📊 Configuration:")
+    print(f"   Exchange 1: {exchange1_name} ({adapter1_class.__name__})")
+    print(f"   Exchange 2: {exchange2_name} ({adapter2_class.__name__})")
+    print(f"   Symbols: {symbols}")
+    print(f"   Duration: {duration} seconds ({duration/60:.1f} minutes)\n")
 
     for symbol in symbols:
-        print(f"\n🎯 Starting collection for {symbol}...")
+        print(f"🎯 Starting collection for {symbol}...")
         
-        # Create collector with 120 second (2 minute) duration
-        collector = OrderbookCollectorWebSocket(duration=duration)
+        # Create exchange adapters for this symbol
+        adapter1 = adapter1_class(symbol)
+        adapter2 = adapter2_class(symbol)
+        
+        # Create collector
+        collector = OrderbookCollectorWebSocket(duration=duration, 
+                                               exchange1_name=exchange1_name, 
+                                               exchange2_name=exchange2_name)
 
         # Run collection
-        await collector.run_exchanges(symbol)
+        await collector.run_exchanges(adapter1, adapter2)
         
         print(f"✅ Completed {symbol}\n")
     
-    print("\n" + "=" * 70)
+    print("="*70)
     print("🏁 All collections completed!")
-    print("=" * 70)
+    print("="*70)
 
 
 if __name__ == '__main__':

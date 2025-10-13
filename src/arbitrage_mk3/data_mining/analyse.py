@@ -555,10 +555,16 @@ def build_plot(df_combined, symbol):
     plt.show()
 
 
+def _get_last_slug() -> str:
+    with open("data/slugs.txt") as f:
+        slugs = f.readlines()
+    return slugs[-1].strip()
+
+
 def main():
     path = pathlib.Path("data")
     # slug = "2025-10-12T11:56:35"
-    slug = "2025-10-13T20:27:54"
+    slug = _get_last_slug()
     df_paths = path.glob(f"**/{slug}*")
 
     paths = [path for path in df_paths]
