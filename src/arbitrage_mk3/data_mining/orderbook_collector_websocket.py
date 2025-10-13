@@ -13,7 +13,8 @@ import websockets
 
 class ExchangeWebSocketAdapter(ABC):
     """Abstract base class for exchange-specific WebSocket adapters."""
-    
+    id: str
+
     def __init__(self, symbol: str):
         """
         Initialize the adapter.
@@ -55,7 +56,8 @@ class ExchangeWebSocketAdapter(ABC):
 
 class HTXWebSocketAdapter(ExchangeWebSocketAdapter):
     """HTX (Huobi) WebSocket adapter."""
-    
+    id: str = "htx"
+
     def get_ws_url(self) -> str:
         return "wss://api.huobi.pro/ws"
     
@@ -128,7 +130,8 @@ class HTXWebSocketAdapter(ExchangeWebSocketAdapter):
 
 class BybitWebSocketAdapter(ExchangeWebSocketAdapter):
     """Bybit WebSocket adapter."""
-    
+    id: str = "bybit"
+
     def get_ws_url(self) -> str:
         return "wss://stream.bybit.com/v5/public/spot"
     
@@ -188,29 +191,37 @@ class BybitWebSocketAdapter(ExchangeWebSocketAdapter):
 
 
 class BinanceWebSocketAdapter(ExchangeWebSocketAdapter):
-    """Binance WebSocket adapter."""
+    """Binance WebSocket adapter using depth stream with 100ms updates."""
+    id: str = "binance"
     
     def get_ws_url(self) -> str:
-        return f"wss://stream.binance.com:9443/ws/{self.symbol.lower()}usdt@bookTicker"
+        # Use depth20@100ms for order book updates every 100ms with top 20 levels
+        return f"wss://stream.binance.com:9443/ws/{self.symbol.lower()}usdt@depth20@100ms"
     
     def get_subscription_message(self) -> dict:
-        # Binance doesn't need explicit subscription for bookTicker stream
+        # Binance doesn't need explicit subscription for direct stream connections
         return {}
     
     async def handle_message(self, message: bytes | str) -> tuple[float, float | None, float | None, float | None, float | None] | None:
         try:
             data = json.loads(message)
             
-            # Handle book ticker updates
-            if 'e' in data and data['e'] == 'bookTicker':
-                ts = data.get('E', time.time() * 1000) / 1000
+            # Handle depth updates - Binance depth stream format
+            # Message has: lastUpdateId, bids, asks
+            if 'lastUpdateId' in data and 'bids' in data and 'asks' in data:
+                ts = time.time()  # Binance depth stream doesn't include timestamp
                 
-                current_bid = float(data['b']) if 'b' in data else None
-                current_bid_size = float(data['B']) if 'B' in data else None
-                current_ask = float(data['a']) if 'a' in data else None
-                current_ask_size = float(data['A']) if 'A' in data else None
+                bids = data.get('bids', [])
+                asks = data.get('asks', [])
                 
-                # Update last known values
+                # Get best bid and ask (first element in each array)
+                # Each element is [price, quantity]
+                current_bid = float(bids[0][0]) if bids and len(bids[0]) >= 1 else None
+                current_bid_size = float(bids[0][1]) if bids and len(bids[0]) >= 2 else None
+                current_ask = float(asks[0][0]) if asks and len(asks[0]) >= 1 else None
+                current_ask_size = float(asks[0][1]) if asks and len(asks[0]) >= 2 else None
+                
+                # Update last known values (forward-fill)
                 if current_bid is not None:
                     self.last_bid = current_bid
                     self.last_bid_size = current_bid_size
@@ -218,7 +229,13 @@ class BinanceWebSocketAdapter(ExchangeWebSocketAdapter):
                     self.last_ask = current_ask
                     self.last_ask_size = current_ask_size
                 
-                return (ts, current_bid, current_bid_size, current_ask, current_ask_size)
+                # Use last known values if current is None
+                highest_bid = current_bid if current_bid is not None else self.last_bid
+                bid_size = current_bid_size if current_bid_size is not None else self.last_bid_size
+                lowest_ask = current_ask if current_ask is not None else self.last_ask
+                ask_size = current_ask_size if current_ask_size is not None else self.last_ask_size
+                
+                return ts, highest_bid, bid_size, lowest_ask, ask_size
         
         except Exception as e:
             raise e
@@ -418,11 +435,8 @@ async def main() -> None:
     # Available adapters: HTXWebSocketAdapter, BybitWebSocketAdapter, BinanceWebSocketAdapter
     
     adapter1_class = HTXWebSocketAdapter
-    exchange1_name = "htx"
-    
-    adapter2_class = BybitWebSocketAdapter
-    exchange2_name = "bybit"
-    
+    adapter2_class = BinanceWebSocketAdapter
+
     # Alternative configurations:
     # adapter1_class, exchange1_name = HTXWebSocketAdapter, "htx"
     # adapter2_class, exchange2_name = BinanceWebSocketAdapter, "binance"
@@ -438,8 +452,8 @@ async def main() -> None:
     # ===========================
     
     print(f"\n📊 Configuration:")
-    print(f"   Exchange 1: {exchange1_name} ({adapter1_class.__name__})")
-    print(f"   Exchange 2: {exchange2_name} ({adapter2_class.__name__})")
+    print(f"   Exchange 1: {adapter1_class.id} ({adapter1_class.__name__})")
+    print(f"   Exchange 2: {adapter2_class.id} ({adapter2_class.__name__})")
     print(f"   Symbols: {symbols}")
     print(f"   Duration: {duration} seconds ({duration/60:.1f} minutes)\n")
 
@@ -452,8 +466,8 @@ async def main() -> None:
         
         # Create collector
         collector = OrderbookCollectorWebSocket(duration=duration, 
-                                               exchange1_name=exchange1_name, 
-                                               exchange2_name=exchange2_name)
+                                               exchange1_name=adapter1_class.id,
+                                               exchange2_name=adapter2_class.id)
 
         # Run collection
         await collector.run_exchanges(adapter1, adapter2)
