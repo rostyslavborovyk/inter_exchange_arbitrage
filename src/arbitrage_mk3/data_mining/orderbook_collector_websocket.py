@@ -334,8 +334,8 @@ async def main() -> None:
     print("=" * 70)
     
     # List of symbols to collect
-    symbols = ["AVAX"]  # Can be extended: ["AAVE", "ADA", "APT", "AVAX", "CRV", "DOGE", "DOT"]
-    duration = 60
+    symbols = ["BTC"]  # Can be extended: ["AAVE", "ADA", "APT", "AVAX", "CRV", "DOGE", "DOT"]
+    duration = 300
 
     for symbol in symbols:
         print(f"\n🎯 Starting collection for {symbol}...")

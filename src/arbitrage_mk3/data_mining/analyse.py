@@ -30,26 +30,26 @@ def combine_dfs(dfs: list[pd.DataFrame]) -> pd.DataFrame:
     # Sort by index to ensure chronological order
     df_combined.sort_index(inplace=True)
 
-    df_combined['bid_bybit'].fillna(method='ffill', inplace=True)
-    df_combined['ask_bybit'].fillna(method='ffill', inplace=True)
+    df_combined['bid_binance'].fillna(method='ffill', inplace=True)
+    df_combined['ask_binance'].fillna(method='ffill', inplace=True)
     df_combined['bid_htx'].fillna(method='ffill', inplace=True)
     df_combined['ask_htx'].fillna(method='ffill', inplace=True)
 
     return df_combined
 
 
-def build_plot(df_combined):
+def build_plot(df_combined, symbol):
     fig, (ax_main, ax_spread, ax_pnl) = plt.subplots(3, 1, figsize=(15, 14), height_ratios=[2, 1, 1])
 
     # Main price plot
-    ax_main.plot(df_combined.index, df_combined['bid_bybit'], label='Bid Bybit (USDC)', color='blue',
+    ax_main.plot(df_combined.index, df_combined['bid_binance'], label='Bid Bybit (USDC)', color='blue',
              linestyle='-')
-    ax_main.plot(df_combined.index, df_combined['ask_bybit'], label='Ask Bybit (USDC)', color='blue',
+    ax_main.plot(df_combined.index, df_combined['ask_binance'], label='Ask Bybit (USDC)', color='blue',
              linestyle='--')
     ax_main.plot(df_combined.index, df_combined['bid_htx'], label='Bid HTX (USDT)', color='red', linestyle='-')
     ax_main.plot(df_combined.index, df_combined['ask_htx'], label='Ask HTX (USDT)', color='red', linestyle='--')
     
-    ax_main.set_title('XRP Price Comparison: Bybit (USDC) vs HTX (USDT)')
+    ax_main.set_title(f'{symbol.upper()} Price Comparison: Bybit (USDC) vs HTX (USDT)')
     ax_main.set_xlabel('Timestamp')
     ax_main.set_ylabel('Price')
     ax_main.legend()
@@ -58,10 +58,10 @@ def build_plot(df_combined):
     # Spread plot - show bidirectional arbitrage opportunities
     # Divergence (opening): Buy cheap, sell expensive
     # Direction 1: Buy on Bybit, Sell on HTX
-    spread_divergence = df_combined['bid_htx'] - df_combined['ask_bybit']
+    spread_divergence = df_combined['bid_htx'] - df_combined['ask_binance']
     # Convergence (closing): Reverse of divergence
     # Direction 2: Buy on HTX, Sell on Bybit
-    spread_convergence = df_combined['bid_bybit'] - df_combined['ask_htx']
+    spread_convergence = df_combined['bid_binance'] - df_combined['ask_htx']
     
     ax_spread.plot(df_combined.index, spread_divergence, 
                    label='Divergence: Buy Bybit → Sell HTX', 
@@ -149,23 +149,23 @@ def build_plot(df_combined):
         trade_amount = 100  # Trade 100 XRP
         
         # Determine which exchange has higher price at line 1
-        if row1['bid_htx'] > row1['bid_bybit']:
+        if row1['bid_htx'] > row1['bid_binance']:
             # HTX is more expensive - sell XRP on HTX, buy on Bybit
             # Sell on HTX
             usdt_htx += trade_amount * row1['bid_htx']
             xrp_htx -= trade_amount
             # Buy on Bybit
-            usdc_bybit -= trade_amount * row1['ask_bybit']
+            usdc_bybit -= trade_amount * row1['ask_binance']
             xrp_bybit += trade_amount
             trade1_direction = "Sell HTX, Buy Bybit"
             trade1_htx_price = row1['bid_htx']
             trade1_htx_action = "SELL"
-            trade1_bybit_price = row1['ask_bybit']
+            trade1_bybit_price = row1['ask_binance']
             trade1_bybit_action = "BUY"
         else:
             # Bybit is more expensive - sell XRP on Bybit, buy on HTX
             # Sell on Bybit
-            usdc_bybit += trade_amount * row1['bid_bybit']
+            usdc_bybit += trade_amount * row1['bid_binance']
             xrp_bybit -= trade_amount
             # Buy on HTX
             usdt_htx -= trade_amount * row1['ask_htx']
@@ -173,28 +173,28 @@ def build_plot(df_combined):
             trade1_direction = "Sell Bybit, Buy HTX"
             trade1_htx_price = row1['ask_htx']
             trade1_htx_action = "BUY"
-            trade1_bybit_price = row1['bid_bybit']
+            trade1_bybit_price = row1['bid_binance']
             trade1_bybit_action = "SELL"
         
         # Trade 2: At minimum spread - reverse to return to initial XRP positions
         # Reverse the operation from Trade 1
-        if row1['bid_htx'] > row1['bid_bybit']:
+        if row1['bid_htx'] > row1['bid_binance']:
             # Reverse: buy XRP on HTX, sell on Bybit
             # Buy on HTX
             usdt_htx -= trade_amount * row2['ask_htx']
             xrp_htx += trade_amount
             # Sell on Bybit
-            usdc_bybit += trade_amount * row2['bid_bybit']
+            usdc_bybit += trade_amount * row2['bid_binance']
             xrp_bybit -= trade_amount
             trade2_direction = "Buy HTX, Sell Bybit"
             trade2_htx_price = row2['ask_htx']
             trade2_htx_action = "BUY"
-            trade2_bybit_price = row2['bid_bybit']
+            trade2_bybit_price = row2['bid_binance']
             trade2_bybit_action = "SELL"
         else:
             # Reverse: buy XRP on Bybit, sell on HTX
             # Buy on Bybit
-            usdc_bybit -= trade_amount * row2['ask_bybit']
+            usdc_bybit -= trade_amount * row2['ask_binance']
             xrp_bybit += trade_amount
             # Sell on HTX
             usdt_htx += trade_amount * row2['bid_htx']
@@ -202,7 +202,7 @@ def build_plot(df_combined):
             trade2_direction = "Buy Bybit, Sell HTX"
             trade2_htx_price = row2['bid_htx']
             trade2_htx_action = "SELL"
-            trade2_bybit_price = row2['ask_bybit']
+            trade2_bybit_price = row2['ask_binance']
             trade2_bybit_action = "BUY"
         
         # Calculate P&L (assuming USDT ≈ USDC for P&L calculation)
@@ -491,22 +491,22 @@ def build_plot(df_combined):
         
         # Get values at this timestamp
         row = df_combined.iloc[idx]
-        bid_bybit = row['bid_bybit']
-        ask_bybit = row['ask_bybit']
+        bid_binance = row['bid_binance']
+        ask_binance = row['ask_binance']
         bid_htx = row['bid_htx']
         ask_htx = row['ask_htx']
         
         # Calculate both arbitrage spreads
-        spread_divergence = bid_htx - ask_bybit  # Buy Bybit, Sell HTX
-        spread_convergence = bid_bybit - ask_htx  # Buy HTX, Sell Bybit
+        spread_divergence = bid_htx - ask_binance  # Buy Bybit, Sell HTX
+        spread_convergence = bid_binance - ask_htx  # Buy HTX, Sell Bybit
         
         # Update main plot annotation
         text_main = (
             f'Time: {timestamp.strftime("%H:%M:%S")}\n'
-            f'Bybit - Bid: {bid_bybit:.6f} USDC, Ask: {ask_bybit:.6f} USDC\n'
+            f'Binance - Bid: {bid_binance:.6f} USDC, Ask: {ask_binance:.6f} USDC\n'
             f'HTX - Bid: {bid_htx:.6f} USDT, Ask: {ask_htx:.6f} USDT\n'
-            f'Divergence (Buy Bybit→Sell HTX): {spread_divergence:.6f} {"✅" if spread_divergence > 0 else ""}\n'
-            f'Convergence (Buy HTX→Sell Bybit): {spread_convergence:.6f} {"✅" if spread_convergence > 0 else ""}'
+            f'Divergence (Buy Binance→Sell HTX): {spread_divergence:.6f} {"✅" if spread_divergence > 0 else ""}\n'
+            f'Convergence (Buy HTX→Sell Binance): {spread_convergence:.6f} {"✅" if spread_convergence > 0 else ""}'
         )
         
         # Position annotation in main plot
@@ -557,12 +557,16 @@ def build_plot(df_combined):
 
 def main():
     path = pathlib.Path("data")
-    slug = "2025-10-11T20:34:55"
+    # slug = "2025-10-12T11:56:35"
+    slug = "2025-10-13T20:27:54"
     df_paths = path.glob(f"**/{slug}*")
 
-    dfs = [get_df(path) for path in df_paths]
+    paths = [path for path in df_paths]
+    symbol = paths[0].name.split("_")[-2]
+
+    dfs = [get_df(path) for path in paths]
     df = combine_dfs(dfs)
-    build_plot(df)
+    build_plot(df, symbol)
 
 
 if __name__ == '__main__':

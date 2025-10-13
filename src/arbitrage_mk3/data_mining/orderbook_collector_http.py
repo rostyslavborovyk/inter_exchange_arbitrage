@@ -8,13 +8,14 @@ from ccxt.async_support import Exchange
 from dependency_injector.wiring import Provide
 
 from arbitrage_mk3.di import Container
-from arbitrage_mk3.exchanges import CustomHTXAsync, CustomBYBITAsync
+from arbitrage_mk3.exchanges import CustomHTXAsync, CustomBYBITAsync, CustomBinanceAsync
 
 
 class OrderbookCollector:
     def __init__(self, duration: int = 1200):
         self._slug = datetime.datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
         self._duration = duration
+        self._server_timestamp = True
 
         self.save_slug()
 
@@ -46,7 +47,7 @@ class OrderbookCollector:
         while time.time() - start_time < self._duration:
             start = time.time()
             try:
-                order_book = await exchange.fetch_order_book(exchange.get_pair("XRP"), limit=5)
+                order_book = await exchange.fetch_order_book(exchange.get_pair(symbol), limit=5)
             except Exception as e:
                 print(f"{exchange_name} it {it} skipping because of error: {e}")
                 time_spent = time.time() - start
@@ -57,7 +58,10 @@ class OrderbookCollector:
             print(f"{exchange_name} it {it} time spent: {time_spent}")
 
             # ts = time.time()
-            ts = order_book["timestamp"] / 1000
+            if self._server_timestamp:
+                ts = time.time()
+            else:
+                ts = order_book["timestamp"] / 1000
 
             # Get best bid and ask (top of the book)
             highest_bid = order_book['bids'][0][0] if order_book['bids'] else None
@@ -75,34 +79,36 @@ class OrderbookCollector:
                 data = []
                 print(f"{self._duration - time.time() + start_time:.1f} more seconds...")
 
-    async def run_exchanges(self, symbol: str, htx_exchange: Exchange, bybit_exchange: Exchange) -> None:
+    async def run_exchanges(self, symbol: str, htx_exchange: Exchange, binance_exchange: Exchange) -> None:
         await asyncio.gather(*[
             self.run("htx", htx_exchange, symbol),
-            self.run("bybit", bybit_exchange, symbol),
+            self.run("binance", binance_exchange, symbol),
         ])
 
 async def main(
     htx_exchange: CustomHTXAsync = Provide[Container.htx_exchange_async],
-    bybit_exchange: CustomBYBITAsync = Provide[Container.bybit_exchange_async],
+    binance_exchange_async: CustomBinanceAsync = Provide[Container.binance_exchange_async],
 ) -> None:
     print("Started warmup...")
     start = time.time()
+    interval = 60
 
-    await asyncio.gather(htx_exchange.fetch_markets(), bybit_exchange.fetch_markets())
+    await asyncio.gather(htx_exchange.fetch_markets(), binance_exchange_async.fetch_markets())
 
     time_spent = time.time() - start
     print(f"Warmup completed, time spent: {time_spent}")
 
-    symbols = ["AAVE", "ADA", "APT", "AVAX", "CRV", "DOGE", "DOT"]
+    # symbols = ["AAVE", "ADA", "APT", "AVAX", "CRV", "DOGE", "DOT"]
+    symbols = ["BTC"]
     for s in symbols:
         print("Symbol warmup ", s)
         await asyncio.gather(
             htx_exchange.fetch_order_book(htx_exchange.get_pair(s), limit=5),
-            bybit_exchange.fetch_order_book(bybit_exchange.get_pair(s), limit=5)
+            binance_exchange_async.fetch_order_book(binance_exchange_async.get_pair(s), limit=5)
         )
 
         print(f"==== started scanning {s} ====")
-        await OrderbookCollector(120).run_exchanges(s, htx_exchange, bybit_exchange)
+        await OrderbookCollector(interval).run_exchanges(s, htx_exchange, binance_exchange_async)
 
 
 # todo: maybe sum the top offers from order book until it is greater than some amount. To avoid low volume best offers
