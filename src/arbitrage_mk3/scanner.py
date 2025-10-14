@@ -2,6 +2,7 @@
 import datetime
 import uuid
 import concurrent.futures
+import time
 
 from arbitrage_mk3.config import settings
 from arbitrage_mk3.exchanges import CustomBYBIT, CustomHTX
@@ -95,14 +96,7 @@ class Scanner:
 
 
     def run_continuous(self) -> None:
-        """
-        Run scanner continuously at specified intervals.
-
-        Args:
-            interval_seconds: Time between iterations in seconds
-        """
-        import time
-
+        """Run scanner continuously at specified intervals."""
         print(f"📡 [Scanner] Started (interval: {settings.SCANNER_SCAN_INTERVAL}s)")
 
         try:

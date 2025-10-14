@@ -37,7 +37,7 @@ def combine_dfs(dfs: list[pd.DataFrame]) -> pd.DataFrame:
     return df_combined
 
 
-def build_plot(df_combined, symbol, exchange1_name, exchange2_name):
+def build_plot(df_combined, symbol, exchange1_name, exchange2_name, initial_usd=100, initial_crypto=100):
     """
     Build interactive plot for arbitrage analysis.
     
@@ -46,6 +46,8 @@ def build_plot(df_combined, symbol, exchange1_name, exchange2_name):
         symbol: Trading symbol (e.g., "BTC", "XRP")
         exchange1_name: Name of first exchange (e.g., "htx", "binance")
         exchange2_name: Name of second exchange (e.g., "bybit", "binance")
+        initial_usd: Initial USD balance on each exchange (default: 100)
+        initial_crypto: Initial crypto balance on each exchange (default: 100)
     """
     fig, (ax_main, ax_spread, ax_pnl) = plt.subplots(3, 1, figsize=(15, 14), height_ratios=[2, 1, 1])
 
@@ -135,8 +137,8 @@ def build_plot(df_combined, symbol, exchange1_name, exchange2_name):
         
         # Initial balances (using dictionaries for flexibility)
         initial_balances = {
-            exchange1_name: {'usd': 100, 'crypto': 100},
-            exchange2_name: {'usd': 100, 'crypto': 100}
+            exchange1_name: {'usd': initial_usd, 'crypto': initial_crypto},
+            exchange2_name: {'usd': initial_usd, 'crypto': initial_crypto}
         }
     
     trade_state = TradeState()
@@ -166,7 +168,7 @@ def build_plot(df_combined, symbol, exchange1_name, exchange2_name):
         }
         
         # Trade 1: At maximum spread - sell crypto where it's more expensive
-        trade_amount = 100  # Trade 100 units of crypto
+        trade_amount = initial_crypto  # Trade all available crypto units
         
         # Determine which exchange has higher price at line 1
         if row1[bid_ex2] > row1[bid_ex1]:
@@ -588,6 +590,12 @@ def main():
     Main entry point for the analysis script.
     Automatically detects which exchanges are in the data based on folder structure.
     """
+    # ===== CONFIGURATION =====
+    # Initial balances for the convergence trading strategy
+    initial_usd = 100      # Initial USD balance on each exchange
+    initial_crypto = 0.001   # Initial crypto balance on each exchange
+    # =========================
+    
     path = pathlib.Path("data")
     # slug = "2025-10-12T11:56:35"  # Can override the slug here
     slug = _get_last_slug()
@@ -623,7 +631,7 @@ def main():
     dfs = [get_df(path) for path in paths]
     df = combine_dfs(dfs)
     
-    build_plot(df, symbol, exchange1_name, exchange2_name)
+    build_plot(df, symbol, exchange1_name, exchange2_name, initial_usd, initial_crypto)
 
 
 if __name__ == '__main__':
