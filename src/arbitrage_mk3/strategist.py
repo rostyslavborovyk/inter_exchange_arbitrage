@@ -33,7 +33,7 @@ class Strategist:
 
     def _analyze_playbook(self, playbook: Playbook) -> PlaybookStrategy:
         """
-        Analyze a playbook for arbitrage opportunities.
+        Analyze a playbook for arbitrage opportunities across all exchange pairs.
 
         Args:
             playbook: The playbook to analyze
@@ -41,65 +41,72 @@ class Strategist:
         Returns:
             AnalyzedPlaybookStrategy with opportunity details
         """
-        htx_ob = playbook.data.htx
-        bybit_ob = playbook.data.bybit
-
-        # Get best bid (highest buy price) and ask (lowest sell price) from each exchange
-        htx_best_bid = htx_ob.bids[0][0] if htx_ob.bids else 0
-        htx_best_ask = htx_ob.asks[0][0] if htx_ob.asks else float("inf")
-        htx_bid_volume = htx_ob.bids[0][1] if htx_ob.bids else 0
-        htx_ask_volume = htx_ob.asks[0][1] if htx_ob.asks else 0
-
-        bybit_best_bid = bybit_ob.bids[0][0] if bybit_ob.bids else 0
-        bybit_best_ask = bybit_ob.asks[0][0] if bybit_ob.asks else float("inf")
-        bybit_bid_volume = bybit_ob.bids[0][1] if bybit_ob.bids else 0
-        bybit_ask_volume = bybit_ob.asks[0][1] if bybit_ob.asks else 0
-
         opportunities = []
+        
+        # Get all exchanges from the playbook
+        exchanges = playbook.data.exchanges
+        exchange_names = list(exchanges.keys())
+        
+        # Compare every pair of exchanges
+        for i, exchange1_name in enumerate(exchange_names):
+            for exchange2_name in exchange_names[i+1:]:
+                exchange1_ob = exchanges[exchange1_name]
+                exchange2_ob = exchanges[exchange2_name]
+                
+                # Get best bid (highest buy price) and ask (lowest sell price) from each exchange
+                ex1_best_bid = exchange1_ob.bids[0][0] if exchange1_ob.bids else 0
+                ex1_best_ask = exchange1_ob.asks[0][0] if exchange1_ob.asks else float("inf")
+                ex1_bid_volume = exchange1_ob.bids[0][1] if exchange1_ob.bids else 0
+                ex1_ask_volume = exchange1_ob.asks[0][1] if exchange1_ob.asks else 0
 
-        # Opportunity 1: Buy on HTX, sell on Bybit
-        if htx_best_ask < bybit_best_bid:
-            spread_percent = ((bybit_best_bid - htx_best_ask) / htx_best_ask) * 100
-            volume = min(htx_ask_volume, bybit_bid_volume)
-            profit_usdt = (bybit_best_bid - htx_best_ask) * volume
+                ex2_best_bid = exchange2_ob.bids[0][0] if exchange2_ob.bids else 0
+                ex2_best_ask = exchange2_ob.asks[0][0] if exchange2_ob.asks else float("inf")
+                ex2_bid_volume = exchange2_ob.bids[0][1] if exchange2_ob.bids else 0
+                ex2_ask_volume = exchange2_ob.asks[0][1] if exchange2_ob.asks else 0
 
-            opportunities.append(
-                ArbitrageOpportunity(
-                    symbol=playbook.symbol,
-                    direction=ArbitrageOpportunityDirection(
-                        from_exchange="htx",
-                        to_exchange="bybit",
-                    ),
-                    buy_price=htx_best_ask,
-                    sell_price=bybit_best_bid,
-                    spread_percent=spread_percent,
-                    buy_volume=htx_ask_volume,
-                    sell_volume=bybit_bid_volume,
-                    max_profit_usdt=profit_usdt,
-                )
-            )
+                # Opportunity 1: Buy on exchange1, sell on exchange2
+                if ex1_best_ask < ex2_best_bid:
+                    spread_percent = ((ex2_best_bid - ex1_best_ask) / ex1_best_ask) * 100
+                    volume = min(ex1_ask_volume, ex2_bid_volume)
+                    profit_usdt = (ex2_best_bid - ex1_best_ask) * volume
 
-        # Opportunity 2: Buy on Bybit, sell on HTX
-        if bybit_best_ask < htx_best_bid:
-            spread_percent = ((htx_best_bid - bybit_best_ask) / bybit_best_ask) * 100
-            volume = min(bybit_ask_volume, htx_bid_volume)
-            profit_usdt = (htx_best_bid - bybit_best_ask) * volume
+                    opportunities.append(
+                        ArbitrageOpportunity(
+                            symbol=playbook.symbol,
+                            direction=ArbitrageOpportunityDirection(
+                                from_exchange=exchange1_name,
+                                to_exchange=exchange2_name,
+                            ),
+                            buy_price=ex1_best_ask,
+                            sell_price=ex2_best_bid,
+                            spread_percent=spread_percent,
+                            buy_volume=ex1_ask_volume,
+                            sell_volume=ex2_bid_volume,
+                            max_profit_usdt=profit_usdt,
+                        )
+                    )
 
-            opportunities.append(
-                ArbitrageOpportunity(
-                    symbol=playbook.symbol,
-                    direction=ArbitrageOpportunityDirection(
-                        from_exchange="bybit",
-                        to_exchange="htx",
-                    ),
-                    buy_price=bybit_best_ask,
-                    sell_price=htx_best_bid,
-                    spread_percent=spread_percent,
-                    buy_volume=bybit_ask_volume,
-                    sell_volume=htx_bid_volume,
-                    max_profit_usdt=profit_usdt,
-                )
-            )
+                # Opportunity 2: Buy on exchange2, sell on exchange1
+                if ex2_best_ask < ex1_best_bid:
+                    spread_percent = ((ex1_best_bid - ex2_best_ask) / ex2_best_ask) * 100
+                    volume = min(ex2_ask_volume, ex1_bid_volume)
+                    profit_usdt = (ex1_best_bid - ex2_best_ask) * volume
+
+                    opportunities.append(
+                        ArbitrageOpportunity(
+                            symbol=playbook.symbol,
+                            direction=ArbitrageOpportunityDirection(
+                                from_exchange=exchange2_name,
+                                to_exchange=exchange1_name,
+                            ),
+                            buy_price=ex2_best_ask,
+                            sell_price=ex1_best_bid,
+                            spread_percent=spread_percent,
+                            buy_volume=ex2_ask_volume,
+                            sell_volume=ex1_bid_volume,
+                            max_profit_usdt=profit_usdt,
+                        )
+                    )
 
         # Find the best opportunity
         best_opportunity = None

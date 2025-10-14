@@ -1,6 +1,7 @@
 """Data models and types for the arbitrage system."""
 import datetime
 import enum
+from typing import Any
 
 from pydantic import BaseModel
 
@@ -31,6 +32,20 @@ class ExecutionStatus(str, enum.Enum):
     STAGE_3 = "STAGE_3"  # Executing stage 3
 
 
+class ExchangeConfig(BaseModel):
+    """Configuration for an async exchange."""
+    name: str
+    exchange_instance: Any  # The async exchange instance (ccxt.async_support)
+    quote_currency: str  # e.g., "USDT", "USDC"
+
+    class Config:
+        arbitrary_types_allowed = True
+    
+    def get_pair(self, symbol: str) -> str:
+        """Get trading pair for this exchange."""
+        return f"{symbol}/{self.quote_currency}"
+
+
 class OrderBook(BaseModel):
     asks: list[list[float]]
     bids: list[list[float]]
@@ -42,8 +57,7 @@ class OrderBook(BaseModel):
 
 class OrderBookCollection(BaseModel):
     """Collection of order books from different exchanges."""
-    htx: dict[str, OrderBook]
-    bybit: dict[str, OrderBook]
+    exchanges: dict[str, dict[str, OrderBook]]  # exchange_name -> {symbol -> OrderBook}
 
     class Config:
         arbitrary_types_allowed = True
@@ -51,8 +65,7 @@ class OrderBookCollection(BaseModel):
 
 class PlaybookData(BaseModel):
     """Playbook data containing order books and timestamps."""
-    htx: OrderBook
-    bybit: OrderBook
+    exchanges: dict[str, OrderBook]  # exchange_name -> OrderBook
     created_at: datetime.datetime
     updated_at: datetime.datetime
 

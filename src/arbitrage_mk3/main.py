@@ -1,7 +1,7 @@
 """Main entry point for the arbitrage scanner."""
+import asyncio
 import signal
 import sys
-import threading
 
 from dependency_injector.wiring import Provide
 
@@ -11,62 +11,55 @@ from arbitrage_mk3.scanner import Scanner
 from arbitrage_mk3.strategist import Strategist
 
 
-def main(
+async def main(
     scanner: Scanner = Provide[Container.scanner],
     strategist: Strategist = Provide[Container.strategist],
     engine: Engine = Provide[Container.engine],
 ) -> None:
     """
-    Run the arbitrage flow.
-
+    Run the arbitrage flow asynchronously.
     """
-    scanner.fetch_order_books()
-    # Do initial scan before starting threads
+    # Do initial scan before starting continuous mode
     print("📡 Performing initial scan...")
     try:
-        scanner.run()
+        await scanner.run()
         print("✅ Initial scan complete\n")
     except Exception as e:
         print(f"❌ Initial scan failed: {e}")
         print("Continuing with continuous mode...\n")
 
-    # Create daemon threads for continuous operation
-    scanner_thread = threading.Thread(
-        target=scanner.run_continuous,
-        name="Scanner",
-        daemon=True,
-    )
-
-    strategist_thread = threading.Thread(
-        target=strategist.run_continuous,
-        name="Strategist",
-        daemon=True,
-    )
-
-    # Start both threads
-    print("🔄 Starting parallel threads...\n")
-    scanner_thread.start()
-    strategist_thread.start()
-
-    scanner_thread.join()
-    strategist_thread.join()
-
     # Setup signal handler for graceful shutdown
     def signal_handler(sig, frame):
         print("\n\n" + "=" * 70)
-        print("⏹️  Shutdown signal received. Stopping threads...")
+        print("⏹️  Shutdown signal received. Stopping...")
         print("=" * 70)
         sys.exit(0)
 
     signal.signal(signal.SIGINT, signal_handler)
     signal.signal(signal.SIGTERM, signal_handler)
 
-    # Keep main thread alive and monitor thread health
+    # Create tasks for continuous operation
+    print("🔄 Starting parallel async tasks...\n")
+    scanner_task = asyncio.create_task(scanner.run_continuous(), name="Scanner")
+    strategist_task = asyncio.create_task(strategist.run_continuous(), name="Strategist")
+
+    # Keep main coroutine alive
     print("✅ System running. Press Ctrl+C to stop.\n")
+    
+    # Wait for both tasks to complete (they run indefinitely until interrupted)
+    try:
+        await asyncio.gather(scanner_task, strategist_task)
+    except KeyboardInterrupt:
+        print("\n⏹️  Shutting down...")
+        scanner_task.cancel()
+        strategist_task.cancel()
+        
+        # Wait for tasks to finish cleanup
+        await asyncio.gather(scanner_task, strategist_task, return_exceptions=True)
 
 
 if __name__ == "__main__":
     container = Container()
     container.wire(modules=[__name__])
 
-    main()
+    asyncio.run(main())

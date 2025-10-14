@@ -1,15 +1,14 @@
 """Execution engine for arbitrage strategies."""
+import asyncio
 import datetime
-import time
 from typing import Any
 
-from ccxt import Exchange
 from ccxt.base.types import OrderSide
 
-from arbitrage_mk3.exchanges import CustomHTX, CustomBYBIT
 from arbitrage_mk3.models import (
     Action,
     ActionType,
+    ExchangeConfig,
     ExecutionStatus,
     Playbook,
     Stage,
@@ -18,29 +17,26 @@ from arbitrage_mk3.repository import PlaybookRepository
 
 
 class Engine:
-    """Executes profitable arbitrage strategies in sandbox mode."""
+    """Executes profitable arbitrage strategies in sandbox mode using async exchanges."""
 
     def __init__(
         self,
         playbook_repo: PlaybookRepository,
-        htx_exchange: CustomHTX,
-        bybit_exchange: CustomBYBIT,
+        exchanges: list[ExchangeConfig],
     ):
         """
         Initialize the execution engine.
 
         Args:
             playbook_repo: Repository for storing and retrieving playbooks
+            exchanges: List of ExchangeConfig instances
         """
         self._playbook_repo = playbook_repo
         self._sandbox_mode = False
-        self._max_workers = 4
 
-        # Initialize sandbox exchange instances
-        self._exchanges: dict[str, Exchange] = {
-            "htx": htx_exchange,
-            "bybit": bybit_exchange,
-        }
+        # Store exchange configs as dict for easy lookup
+        self._exchange_configs = {exchange.name: exchange for exchange in exchanges}
+        self._exchanges = {exchange.name: exchange.exchange_instance for exchange in exchanges}
 
     def _try_lock_playbook(self, playbook: Playbook) -> bool:
         """
@@ -119,9 +115,9 @@ class Engine:
         current_playbook.execution.status = status_map.get(stage_number, ExecutionStatus.LOCKED)
         self._playbook_repo.store(current_playbook)
 
-    def _execute_action(self, action: Action) -> dict[str, Any]:
+    async def _execute_action(self, action: Action) -> dict[str, Any]:
         """
-        Execute a single action.
+        Execute a single action asynchronously.
 
         Args:
             action: Action to execute
@@ -138,13 +134,13 @@ class Engine:
 
         try:
             if action.action_type == ActionType.WAIT_FOR_SPREAD:
-                result.update(self._execute_wait_for_spread(action))
+                result.update(await self._execute_wait_for_spread(action))
             elif action.action_type in [ActionType.ENTER_LONG, ActionType.EXIT_SHORT]:
                 # Both require BUY orders
-                result.update(self._execute_order(action, 'buy'))
+                result.update(await self._execute_order(action, 'buy'))
             elif action.action_type in [ActionType.ENTER_SHORT, ActionType.EXIT_LONG]:
                 # Both require SELL orders
-                result.update(self._execute_order(action, 'sell'))
+                result.update(await self._execute_order(action, 'sell'))
             else:
                 result['error'] = f"Unknown action type: {action.action_type}"
 
@@ -154,9 +150,9 @@ class Engine:
 
         return result
 
-    def _execute_order(self, action: Action, side: OrderSide) -> dict[str, Any]:
+    async def _execute_order(self, action: Action, side: OrderSide) -> dict[str, Any]:
         """
-        Execute a market order.
+        Execute a market order asynchronously.
 
         Args:
             action: Action containing order details
@@ -166,16 +162,18 @@ class Engine:
             Dictionary with execution result
         """
         exchange = self._exchanges.get(action.exchange)
-        if not exchange:
+        exchange_config = self._exchange_configs.get(action.exchange)
+        
+        if not exchange or not exchange_config:
             return {
                 'success': False,
                 'error': f"Exchange not found: {action.exchange}"
             }
 
-        # Create market order
-        symbol = f"{action.symbol}/USDT" if action.exchange == "htx" else f"{action.symbol}/USDC"
+        # Create market order with the correct quote currency for this exchange
+        symbol = exchange_config.get_pair(action.symbol)
         
-        print(f"📝 [Engine] Sandbox {side.upper()}: {action.amount} {symbol} on {action.exchange}")
+        print(f"📝 [Engine] {'Sandbox' if self._sandbox_mode else 'Live'} {side.upper()}: {action.amount} {symbol} on {action.exchange}")
         
         # In sandbox mode, simulate the order
         if self._sandbox_mode:
@@ -194,7 +192,7 @@ class Engine:
             print(f"✅ [Engine] Sandbox order executed: {order['id']}")
         else:
             # Real order execution (use with caution!)
-            order = exchange.create_market_order(symbol, side, action.amount)
+            order = await exchange.create_market_order(symbol, side, action.amount)
             print(f"✅ [Engine] Real order executed: {order['id']}")
 
         return {
@@ -202,9 +200,9 @@ class Engine:
             'response': order,
         }
 
-    def _execute_wait_for_spread(self, action: Action) -> dict[str, Any]:
+    async def _execute_wait_for_spread(self, action: Action) -> dict[str, Any]:
         """
-        Execute wait for spread action (monitoring).
+        Execute wait for spread action (monitoring) asynchronously.
 
         Args:
             action: Wait action with target spread
@@ -219,19 +217,20 @@ class Engine:
             # Simulate wait time (reduced for testing)
             wait_time = 5  # 5 seconds in sandbox
             print(f"⏳ [Engine] Sandbox mode: simulating {wait_time}s wait...")
-            time.sleep(wait_time)
+            await asyncio.sleep(wait_time)
             print(f"✅ [Engine] Spread condition met (simulated)")
         else:
             # Real monitoring would check actual spreads
             # For now, we'll implement a simple timeout
             timeout = 300  # 5 minutes max wait
-            start_time = time.time()
+            start_time = asyncio.get_event_loop().time()
             
-            while time.time() - start_time < timeout:
+            while asyncio.get_event_loop().time() - start_time < timeout:
                 # TODO: Actually check current spread from order books
                 # For now, just simulate with timeout
-                time.sleep(10)
-                print(f"⏳ [Engine] Still waiting... ({int(time.time() - start_time)}s elapsed)")
+                await asyncio.sleep(10)
+                elapsed = int(asyncio.get_event_loop().time() - start_time)
+                print(f"⏳ [Engine] Still waiting... ({elapsed}s elapsed)")
                 # Would break here if spread condition met
             
             print(f"✅ [Engine] Wait completed (timeout reached)")
@@ -241,9 +240,9 @@ class Engine:
             'response': {'waited': True, 'sandbox': self._sandbox_mode},
         }
 
-    def _execute_stage(self, stage: Stage, playbook: Playbook) -> list[dict[str, Any]]:
+    async def _execute_stage(self, stage: Stage, playbook: Playbook) -> list[dict[str, Any]]:
         """
-        Execute a stage (all actions in parallel).
+        Execute a stage (all actions in parallel) asynchronously.
 
         Args:
             stage: Stage containing actions to execute
@@ -259,34 +258,14 @@ class Engine:
         # Update status
         self._update_stage_status(playbook, stage.stage_number)
 
-        results = []
-
-        if len(stage.actions):
-            # Single action - execute directly
+        # Execute all actions in parallel using asyncio.gather
+        if len(stage.actions) > 1:
+            print(f"   Executing {len(stage.actions)} actions in parallel...")
+        else:
             print(f"   Executing action...")
-            for action in stage.actions:
-                result = self._execute_action(action)
-                results.append(result)
-        # else:
-        #     # Multiple actions - execute in parallel
-        #     print(f"   Executing {len(stage.actions)} actions in parallel...")
-        #     with concurrent.futures.ThreadPoolExecutor(max_workers=self._max_workers) as executor:
-        #         futures = {
-        #             executor.submit(self._execute_action, action): action
-        #             for action in stage.actions
-        #         }
-        #
-        #         for future in concurrent.futures.as_completed(futures):
-        #             action = futures[future]
-        #             try:
-        #                 result = future.result()
-        #                 results.append(result)
-        #             except Exception as e:
-        #                 results.append({
-        #                     'action': action.description,
-        #                     'success': False,
-        #                     'error': str(e),
-        #                 })
+        
+        tasks = [self._execute_action(action) for action in stage.actions]
+        results = await asyncio.gather(*tasks, return_exceptions=False)
 
         # Check if all actions succeeded
         all_success = all(r['success'] for r in results)
@@ -301,9 +280,9 @@ class Engine:
 
         return results
 
-    def execute_playbook(self, playbook: Playbook) -> bool:
+    async def execute_playbook(self, playbook: Playbook) -> bool:
         """
-        Execute a single playbook's strategy.
+        Execute a single playbook's strategy asynchronously.
 
         Args:
             playbook: Playbook with profitable strategy to execute
@@ -335,7 +314,7 @@ class Engine:
 
             # Execute stages sequentially
             for stage in instructions.stages:
-                stage_results = self._execute_stage(stage, playbook)
+                stage_results = await self._execute_stage(stage, playbook)
                 all_results.extend(stage_results)
 
                 # Check if stage failed
@@ -367,9 +346,9 @@ class Engine:
             print("=" * 70)
             return False
 
-    def run(self) -> None:
+    async def run(self) -> None:
         """
-        Main execution loop: find and execute profitable playbooks.
+        Main execution loop: find and execute profitable playbooks asynchronously.
         """
         print()
         print("🔍 [Engine] Scanning for profitable playbooks...")
@@ -391,7 +370,7 @@ class Engine:
                 and playbook.execution.status == ExecutionStatus.IDLE
             ):
                 print(f"✨ [Engine] Found profitable playbook: {symbol}")
-                success = self.execute_playbook(playbook)
+                success = await self.execute_playbook(playbook)
                 if success:
                     executed_count += 1
 
@@ -400,7 +379,7 @@ class Engine:
         else:
             print(f"✅ [Engine] Executed {executed_count} playbook(s)")
 
-    def run_continuous(self, interval_seconds: int = 30) -> None:
+    async def run_continuous(self, interval_seconds: int = 30) -> None:
         """
         Run engine continuously, checking for executable playbooks.
 
@@ -412,7 +391,14 @@ class Engine:
 
         try:
             while True:
-                self.run()
-                time.sleep(interval_seconds)
+                await self.run()
+                await asyncio.sleep(interval_seconds)
         except KeyboardInterrupt:
             print("\n⏹️  [Engine] Stopped")
+        finally:
+            await self.close()
+    
+    async def close(self) -> None:
+        """Close all exchange connections."""
+        tasks = [exchange.close() for exchange in self._exchanges.values()]
+        await asyncio.gather(*tasks, return_exceptions=True)
