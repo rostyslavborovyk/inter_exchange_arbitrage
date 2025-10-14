@@ -18,14 +18,15 @@ class Settings(BaseSettings):
         # "XION",
         # "XLM",
         # "XPL",
-        "XRP",
+        # "XRP",
         # "ZIG",
         # "PEPE",
-        # "ETH"
+        # "ETH",
+        "BTC",
     ]
-    SCANNER_SCAN_INTERVAL: int = 5
+    SCANNER_SCAN_INTERVAL: int = 1
 
-    STRATEGIST_SCAN_INTERVAL: int = 5
+    STRATEGIST_SCAN_INTERVAL: float = 0.5
     STRATEGIST_MIN_SPREAD_THRESHOLD: float = 0.1
     STRATEGIST_MIN_VOLUME_USDT: float = 0.1
 

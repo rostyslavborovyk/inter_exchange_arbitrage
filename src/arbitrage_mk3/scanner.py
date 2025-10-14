@@ -29,32 +29,49 @@ class Scanner:
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
 
+    async def _fetch_exchange_order_books(self, exchange: CustomExchangeAsync) -> dict[str, dict]:
+        """Fetch all order books for a single exchange in parallel."""
+        tasks = []
+        symbols_list = []
+        
+        for symbol in self._symbols:
+            pair = exchange.get_pair(symbol)
+            tasks.append(exchange.fetch_order_book(pair, 5))
+            symbols_list.append(symbol)
+        
+        # Execute all symbol fetches for this exchange concurrently
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+        
+        # Process results for this exchange
+        exchange_order_books = {}
+        for symbol, result in zip(symbols_list, results):
+            if isinstance(result, Exception):
+                raise Exception(f"Exception when fetching {symbol} from {exchange.id}: {result}")
+            exchange_order_books[symbol] = result
+        
+        return {exchange.id: exchange_order_books}
+
     async def fetch_order_books(self) -> OrderBookCollection:
         """
-        Fetches order books from all symbols from all configured exchanges using async.
+        Fetches order books from all symbols from all configured exchanges in parallel.
+        Each exchange fetches all its symbols concurrently, and all exchanges run in parallel.
         Returns OrderBookCollection.
         """
-        all_order_books = {exchange.id: {} for exchange in self._exchanges}
-
-        # Create all fetch tasks
-        tasks = []
-        task_metadata = []
+        # Create tasks for each exchange (each will fetch all its symbols in parallel)
+        exchange_tasks = [
+            self._fetch_exchange_order_books(exchange) 
+            for exchange in self._exchanges
+        ]
         
-        for exchange in self._exchanges:
-            for symbol in self._symbols:
-                pair = exchange.get_pair(symbol)
-                task = exchange.fetch_order_book(pair, 5)
-                tasks.append(task)
-                task_metadata.append((exchange.id, symbol))
-
-        # Execute all tasks concurrently
-        results = await asyncio.gather(*tasks, return_exceptions=True)
-
-        # Process results
-        for (exchange_name, symbol), result in zip(task_metadata, results):
+        # Execute all exchange tasks concurrently
+        exchange_results = await asyncio.gather(*exchange_tasks, return_exceptions=True)
+        
+        # Combine results from all exchanges
+        all_order_books = {}
+        for result in exchange_results:
             if isinstance(result, Exception):
-                raise Exception(f"Exception when fetching {symbol} from {exchange_name}: {result}")
-            all_order_books[exchange_name][symbol] = result
+                raise Exception(f"Exception when fetching exchange order books: {result}")
+            all_order_books.update(result)
 
         return OrderBookCollection(exchanges=all_order_books)
 
