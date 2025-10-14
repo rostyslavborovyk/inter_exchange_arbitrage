@@ -2,24 +2,18 @@
 import asyncio
 import datetime
 import uuid
-import time
 
 from arbitrage_mk3.config import settings
-from arbitrage_mk3.models import ExchangeConfig, OrderBookCollection, Playbook, PlaybookData
+from arbitrage_mk3.exchanges import CustomExchangeAsync
+from arbitrage_mk3.models import OrderBookCollection, Playbook, PlaybookData
 from arbitrage_mk3.repository import PlaybookRepository
 
 
 class Scanner:
     """Scans exchanges for arbitrage opportunities and stores playbooks."""
 
-    def __init__(self, playbook_repo: PlaybookRepository, exchanges: list[ExchangeConfig]):
-        """
-        Initialize the scanner with a list of async exchanges.
-        
-        Args:
-            playbook_repo: Repository for storing playbooks
-            exchanges: List of ExchangeConfig instances
-        """
+    def __init__(self, playbook_repo: PlaybookRepository, exchanges: list[CustomExchangeAsync]):
+        """Initialize the scanner with a list of async exchanges."""
         self._symbols = settings.SCANNER_SYMBOLS
         self._exchanges = exchanges
         self._playbook_repo = playbook_repo
@@ -27,10 +21,10 @@ class Scanner:
     async def prewarm(self) -> None:
         """Prewarm the exchanges by fetching initial order books."""
         tasks = []
-        for exchange_config in self._exchanges:
+        for exchange in self._exchanges:
             for symbol in self._symbols:
-                pair = exchange_config.get_pair(symbol)
-                tasks.append(exchange_config.exchange_instance.fetch_order_book(pair, 5))
+                pair = exchange.get_pair(symbol)
+                tasks.append(exchange.fetch_order_book(pair, 5))
         
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
@@ -40,18 +34,18 @@ class Scanner:
         Fetches order books from all symbols from all configured exchanges using async.
         Returns OrderBookCollection.
         """
-        all_order_books = {exchange.name: {} for exchange in self._exchanges}
+        all_order_books = {exchange.id: {} for exchange in self._exchanges}
 
         # Create all fetch tasks
         tasks = []
         task_metadata = []
         
-        for exchange_config in self._exchanges:
+        for exchange in self._exchanges:
             for symbol in self._symbols:
-                pair = exchange_config.get_pair(symbol)
-                task = exchange_config.exchange_instance.fetch_order_book(pair, 5)
+                pair = exchange.get_pair(symbol)
+                task = exchange.fetch_order_book(pair, 5)
                 tasks.append(task)
-                task_metadata.append((exchange_config.name, symbol))
+                task_metadata.append((exchange.id, symbol))
 
         # Execute all tasks concurrently
         results = await asyncio.gather(*tasks, return_exceptions=True)
@@ -79,7 +73,7 @@ class Scanner:
             
             # Build exchange order books dict for this symbol
             symbol_order_books = {
-                exchange.name: order_books.exchanges[exchange.name][symbol]
+                exchange.id: order_books.exchanges[exchange.id][symbol]
                 for exchange in self._exchanges
             }
             
@@ -114,7 +108,7 @@ class Scanner:
 
     async def run_continuous(self) -> None:
         """Run scanner continuously at specified intervals."""
-        exchange_names = ', '.join(exchange.name for exchange in self._exchanges)
+        exchange_names = ', '.join(exchange.id for exchange in self._exchanges)
         print(f"📡 [Scanner] Started (interval: {settings.SCANNER_SCAN_INTERVAL}s)")
         print(f"   Exchanges: {exchange_names}")
         print(f"   Symbols: {', '.join(self._symbols)}")
@@ -132,5 +126,5 @@ class Scanner:
     
     async def close(self) -> None:
         """Close all exchange connections."""
-        tasks = [exchange.exchange_instance.close() for exchange in self._exchanges]
+        tasks = [exchange.close() for exchange in self._exchanges]
         await asyncio.gather(*tasks, return_exceptions=True)

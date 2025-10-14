@@ -5,10 +5,10 @@ from typing import Any
 
 from ccxt.base.types import OrderSide
 
+from arbitrage_mk3.exchanges import CustomExchangeAsync
 from arbitrage_mk3.models import (
     Action,
     ActionType,
-    ExchangeConfig,
     ExecutionStatus,
     Playbook,
     Stage,
@@ -22,7 +22,7 @@ class Engine:
     def __init__(
         self,
         playbook_repo: PlaybookRepository,
-        exchanges: list[ExchangeConfig],
+        exchanges: list[CustomExchangeAsync],
     ):
         """
         Initialize the execution engine.
@@ -35,8 +35,8 @@ class Engine:
         self._sandbox_mode = False
 
         # Store exchange configs as dict for easy lookup
-        self._exchange_configs = {exchange.name: exchange for exchange in exchanges}
-        self._exchanges = {exchange.name: exchange.exchange_instance for exchange in exchanges}
+        self._exchange_configs = {exchange.id: exchange for exchange in exchanges}
+        self._exchanges = {exchange.id: exchange for exchange in exchanges}
 
     def _try_lock_playbook(self, playbook: Playbook) -> bool:
         """
@@ -162,16 +162,9 @@ class Engine:
             Dictionary with execution result
         """
         exchange = self._exchanges.get(action.exchange)
-        exchange_config = self._exchange_configs.get(action.exchange)
-        
-        if not exchange or not exchange_config:
-            return {
-                'success': False,
-                'error': f"Exchange not found: {action.exchange}"
-            }
 
         # Create market order with the correct quote currency for this exchange
-        symbol = exchange_config.get_pair(action.symbol)
+        symbol = exchange.get_pair(action.symbol)
         
         print(f"📝 [Engine] {'Sandbox' if self._sandbox_mode else 'Live'} {side.upper()}: {action.amount} {symbol} on {action.exchange}")
         
@@ -252,7 +245,7 @@ class Engine:
             List of action execution results
         """
         print()
-        print(f"🎬 [Engine] Executing STAGE {stage.stage_number}: {stage.name}")
+        print(f"🎬 [Engine] Executing STAGE {stage.stage_number}: {stage.id}")
         print(f"   Description: {stage.description}")
         
         # Update status

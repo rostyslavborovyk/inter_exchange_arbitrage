@@ -41,21 +41,29 @@ async def main(
     # Create tasks for continuous operation
     print("🔄 Starting parallel async tasks...\n")
     scanner_task = asyncio.create_task(scanner.run_continuous(), name="Scanner")
-    strategist_task = asyncio.create_task(strategist.run_continuous(), name="Strategist")
-
-    # Keep main coroutine alive
-    print("✅ System running. Press Ctrl+C to stop.\n")
-    
+    # strategist_task = asyncio.create_task(strategist.run_continuous(), name="Strategist")
+    #
+    # # Keep main coroutine alive
+    # print("✅ System running. Press Ctrl+C to stop.\n")
+    #
     # Wait for both tasks to complete (they run indefinitely until interrupted)
     try:
-        await asyncio.gather(scanner_task, strategist_task)
+        await asyncio.gather(
+            *[
+                scanner_task,
+                # strategist_task,
+            ])
     except KeyboardInterrupt:
         print("\n⏹️  Shutting down...")
         scanner_task.cancel()
-        strategist_task.cancel()
-        
+        # strategist_task.cancel()
+
         # Wait for tasks to finish cleanup
-        await asyncio.gather(scanner_task, strategist_task, return_exceptions=True)
+        await asyncio.gather(
+            *[
+                scanner_task,
+                # strategist_task,
+            ], return_exceptions=True)
 
 
 if __name__ == "__main__":
