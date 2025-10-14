@@ -12,7 +12,7 @@ class Container(containers.DeclarativeContainer):
 
     exchanges = providers.List(
         *[
-            providers.Singleton(CustomHTXAsync, config={"enableRateLimit": True}),
+            # providers.Singleton(CustomHTXAsync, config={"enableRateLimit": True}),
             providers.Singleton(CustomBYBITAsync, config={"enableRateLimit": True}),
             providers.Singleton(CustomBinanceAsync, config={"enableRateLimit": True}),
         ],

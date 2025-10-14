@@ -40,7 +40,7 @@ async def main(
 
     # Create tasks for continuous operation
     print("🔄 Starting parallel async tasks...\n")
-    scanner_task = asyncio.create_task(scanner.run_continuous(), name="Scanner")
+    scanner_task = asyncio.create_task(scanner.run_continuous_websockets(), name="Scanner")
     # strategist_task = asyncio.create_task(strategist.run_continuous(), name="Strategist")
     #
     # # Keep main coroutine alive

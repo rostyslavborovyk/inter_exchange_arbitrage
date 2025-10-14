@@ -20,6 +20,7 @@ dependencies = [
     "pandas>=2.3.3",
     "jupyterlab>=4.4.9",
     "matplotlib>=3.10.7",
+    "websockets>=13.0",
 ]
 
 [project.scripts]
