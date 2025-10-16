@@ -1,8 +1,8 @@
 from dependency_injector import containers, providers
 
 from arbitrage_mk3.engine import Engine
-from arbitrage_mk3.exchanges import CustomHTXAsync, CustomBYBITAsync, CustomBinanceAsync
-from arbitrage_mk3.repository import PlaybookRepository
+from arbitrage_mk3.exchanges import CustomBYBITAsync, CustomBinanceAsync
+from arbitrage_mk3.playbook import PlaybookRepository
 from arbitrage_mk3.scanner import Scanner
 from arbitrage_mk3.strategist import Strategist
 
@@ -12,7 +12,6 @@ class Container(containers.DeclarativeContainer):
 
     exchanges = providers.List(
         *[
-            # providers.Singleton(CustomHTXAsync, config={"enableRateLimit": True}),
             providers.Singleton(CustomBYBITAsync, config={"enableRateLimit": True}),
             providers.Singleton(CustomBinanceAsync, config={"enableRateLimit": True}),
         ],

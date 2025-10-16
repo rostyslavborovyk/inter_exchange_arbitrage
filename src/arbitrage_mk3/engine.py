@@ -13,7 +13,7 @@ from arbitrage_mk3.models import (
     Playbook,
     Stage,
 )
-from arbitrage_mk3.repository import PlaybookRepository
+from arbitrage_mk3.playbook import PlaybookRepository
 
 
 class Engine:

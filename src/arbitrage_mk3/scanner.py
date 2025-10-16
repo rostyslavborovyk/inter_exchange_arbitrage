@@ -10,7 +10,7 @@ import websockets
 from arbitrage_mk3.config import settings
 from arbitrage_mk3.exchanges import CustomExchangeAsync
 from arbitrage_mk3.models import OrderBookCollection, Playbook, PlaybookData, OrderBook
-from arbitrage_mk3.repository import PlaybookRepository
+from arbitrage_mk3.playbook import PlaybookRepository
 
 
 class Scanner:

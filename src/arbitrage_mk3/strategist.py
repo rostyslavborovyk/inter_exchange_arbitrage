@@ -11,7 +11,7 @@ from arbitrage_mk3.models import (
     PlaybookStrategy,
     Stage,
 )
-from arbitrage_mk3.repository import PlaybookRepository
+from arbitrage_mk3.playbook import PlaybookRepository
 
 
 class Strategist:
@@ -347,9 +347,6 @@ class Strategist:
     def run_continuous(self) -> None:
         """
         Run strategy analysis continuously at specified intervals.
-
-        Args:
-            interval_seconds: Time between iterations in seconds
         """
         import time
 
