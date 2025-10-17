@@ -1,0 +1,14 @@
+version: '3.8'
+services:
+  redis:
+    image: redis:8.2.2-alpine # Use the official Redis image, Alpine variant for smaller size
+    restart: always        # Always restart the container if it fails or stops
+    container_name: my_redis_cache
+    ports:
+      - "6379:6379"          # Map host port 6379 to container port 6379
+    volumes:
+      - redis_data:/data   # Persist data to a Docker volume
+    command: redis-server
+volumes:
+  redis_data:
+    driver: local

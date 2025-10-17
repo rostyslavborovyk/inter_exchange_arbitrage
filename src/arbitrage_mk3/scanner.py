@@ -10,8 +10,9 @@ import websockets
 
 from arbitrage_mk3.config import settings
 from arbitrage_mk3.exchanges import CustomExchangeAsync
-from arbitrage_mk3.models import OrderBookCollection, Playbook, PlaybookData, OrderBook
+from arbitrage_mk3.models import OrderBookCollection, Playbook, OrderBook
 from arbitrage_mk3.playbook import PlaybookRepository
+from arbitrage_mk3.timeseries_repository import TimeseriesRepository
 
 
 @dataclass
@@ -26,11 +27,13 @@ class OrderBookUpdate:
 class Scanner:
     """Scans exchanges for arbitrage opportunities and stores playbooks."""
 
-    def __init__(self, playbook_repo: PlaybookRepository, exchanges: list[CustomExchangeAsync]):
+    def __init__(self, playbook_repo: PlaybookRepository, timeseries_repo: TimeseriesRepository, 
+                 exchanges: list[CustomExchangeAsync]):
         """Initialize the scanner with a list of async exchanges."""
         self._symbols = settings.SCANNER_SYMBOLS
         self._exchanges = exchanges
         self._playbook_repo = playbook_repo
+        self._timeseries_repo = timeseries_repo
         self._order_book_queue: asyncio.Queue[OrderBookUpdate] = asyncio.Queue()
         self._shutdown_event = asyncio.Event()
 
@@ -130,93 +133,81 @@ class Scanner:
 
     async def _process_order_book_update(self, update: OrderBookUpdate) -> None:
         """
-        Process a single order book update and store it as a playbook.
+        Process a single order book update and store it as timeseries data.
+        Also ensures a basic playbook exists for the symbol.
         """
         symbol = update.symbol
         exchange_id = update.exchange_id
         order_book = update.order_book
         
-        # Get existing playbook or create new one
-        existing_playbook = self._playbook_repo.get(symbol)
-        now = datetime.datetime.now()
+        # Extract orderbook metrics
+        highest_bid = order_book.bids[0][0] if order_book.bids else 0.0
+        bid_size = order_book.bids[0][1] if order_book.bids else 0.0
+        lowest_ask = order_book.asks[0][0] if order_book.asks else 0.0
+        ask_size = order_book.asks[0][1] if order_book.asks else 0.0
         
-        if existing_playbook:
-            # Update existing playbook's order book for this exchange
-            symbol_order_books = existing_playbook.data.exchanges.copy()
-            symbol_order_books[exchange_id] = order_book
-            
-            playbook_data = PlaybookData(
-                exchanges=symbol_order_books,
-                created_at=existing_playbook.data.created_at,
-                updated_at=now
-            )
-            
-            playbook = Playbook(
-                id=existing_playbook.id,
-                symbol=symbol,
-                data=playbook_data,
-                strategy=existing_playbook.strategy,
-                execution=existing_playbook.execution
-            )
-        else:
-            # Create new playbook with this exchange's order book
-            playbook_data = PlaybookData(
-                exchanges={exchange_id: order_book},
-                created_at=now,
-                updated_at=now
-            )
-            
-            playbook = Playbook(id=str(uuid.uuid4()), symbol=symbol, data=playbook_data)
+        # Convert timestamp to float
+        timestamp = float(order_book.timestamp) / 1000.0 if order_book.timestamp else datetime.datetime.now().timestamp()
         
-        # Store the updated playbook
-        self._playbook_repo.store(playbook)
+        # Store orderbook data as timeseries
+        self._timeseries_repo.store_orderbook_data(
+            exchange=exchange_id,
+            symbol=symbol,
+            timestamp=timestamp,
+            highest_bid=highest_bid,
+            bid_size=bid_size,
+            lowest_ask=lowest_ask,
+            ask_size=ask_size
+        )
+        
+        # Ensure a basic playbook exists for the symbol (without orderbook data)
+        existing_playbook = self._playbook_repo.get(symbol, enrich_with_timeseries=False)
+        
+        if not existing_playbook:
+            # Create a new basic playbook
+            playbook = Playbook(id=str(uuid.uuid4()), symbol=symbol)
+            self._playbook_repo.store(playbook)
 
     async def run(self) -> None:
         """
-        Fetches the order books from exchanges and stores them as playbooks in redis.
-        If a playbook already exists, preserves created_at and strategy, only updates order books and updated_at.
+        Fetches the order books from exchanges and stores them as timeseries data.
+        Also ensures basic playbooks exist for all symbols.
         """
         order_books = await self.fetch_order_books()
 
-        now = datetime.datetime.now()
-
         for symbol in self._symbols:
-            # Check if playbook already exists
-            existing_playbook = self._playbook_repo.get(symbol)
+            # Store orderbook data as timeseries for each exchange
+            for exchange in self._exchanges:
+                if exchange.id in order_books.exchanges and symbol in order_books.exchanges[exchange.id]:
+                    order_book = order_books.exchanges[exchange.id][symbol]
+                    
+                    # Extract orderbook metrics
+                    highest_bid = order_book.bids[0][0] if order_book.bids else 0.0
+                    bid_size = order_book.bids[0][1] if order_book.bids else 0.0
+                    lowest_ask = order_book.asks[0][0] if order_book.asks else 0.0
+                    ask_size = order_book.asks[0][1] if order_book.asks else 0.0
+                    
+                    # Convert timestamp to float
+                    timestamp = float(order_book.timestamp) / 1000.0 if order_book.timestamp else datetime.datetime.now().timestamp()
+                    
+                    # Store orderbook data as timeseries
+                    self._timeseries_repo.store_orderbook_data(
+                        exchange=exchange.id,
+                        symbol=symbol,
+                        timestamp=timestamp,
+                        highest_bid=highest_bid,
+                        bid_size=bid_size,
+                        lowest_ask=lowest_ask,
+                        ask_size=ask_size
+                    )
             
-            # Build exchange order books dict for this symbol
-            symbol_order_books = {
-                exchange.id: order_books.exchanges[exchange.id][symbol]
-                for exchange in self._exchanges
-            }
+            # Ensure a basic playbook exists for the symbol
+            existing_playbook = self._playbook_repo.get(symbol, enrich_with_timeseries=False)
             
-            if existing_playbook:
-                # Preserve created_at and strategy from existing playbook
-                playbook_data = PlaybookData(
-                    exchanges=symbol_order_books,
-                    created_at=existing_playbook.data.created_at,  # Preserve original
-                    updated_at=now  # Update to current time
-                )
-                
-                # Keep the existing strategy and execution state if present
-                playbook = Playbook(
-                    id=existing_playbook.id,
-                    symbol=symbol,
-                    data=playbook_data,
-                    strategy=existing_playbook.strategy,  # Preserve existing strategy
-                    execution=existing_playbook.execution  # Preserve execution state
-                )
-            else:
-                # New playbook - set both timestamps to now
-                playbook_data = PlaybookData(
-                    exchanges=symbol_order_books,
-                    created_at=now,
-                    updated_at=now
-                )
-                
-                playbook = Playbook(id=str(uuid.uuid4()), symbol=symbol, data=playbook_data)
-            
-            self._playbook_repo.store(playbook)
+            if not existing_playbook:
+                # Create a new basic playbook
+                playbook = Playbook(id=str(uuid.uuid4()), symbol=symbol)
+                self._playbook_repo.store(playbook)
 
 
     async def run_continuous(self) -> None:

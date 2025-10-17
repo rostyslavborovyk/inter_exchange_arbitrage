@@ -64,8 +64,7 @@ class OrderBookCollection(BaseModel):
 
 
 class PlaybookData(BaseModel):
-    """Playbook data containing order books and timestamps."""
-    exchanges: dict[str, OrderBook]  # exchange_name -> OrderBook
+    """Playbook data containing timestamps only (orderbook data moved to timeseries)."""
     created_at: datetime.datetime
     updated_at: datetime.datetime
 
@@ -136,10 +135,32 @@ class PlaybookExecution(BaseModel):
     error: str | None = None
 
 
+class TimeseriesEntry(BaseModel):
+    """Single entry in a timeseries."""
+    timestamp: float
+    value: float
+
+
+class OrderbookTimeseries(BaseModel):
+    """Timeseries data for orderbook metrics."""
+    exchange: str
+    symbol: str
+    metric: str  # "highest_bid", "bid_size", "lowest_ask", "ask_size"
+    entries: list[TimeseriesEntry] = []
+
+
+class LatestOrderbookData(BaseModel):
+    """Latest orderbook data from timeseries for enriching playbooks."""
+    highest_bid: float | None = None
+    bid_size: float | None = None
+    lowest_ask: float | None = None
+    ask_size: float | None = None
+
+
 class Playbook(BaseModel):
     """A playbook combining symbol, data, and optional strategy."""
     id: str
     symbol: str
-    data: PlaybookData
     strategy: PlaybookStrategy | None = None
     execution: PlaybookExecution = PlaybookExecution()
+    latest_data: LatestOrderbookData | None = None  # Enriched from timeseries

@@ -1,15 +1,19 @@
 """Repository for storing and retrieving playbooks in Redis."""
 import redis
+from typing import Optional
 
 from arbitrage_mk3.models import Playbook
+from arbitrage_mk3.timeseries_repository import TimeseriesRepository
 
 
 class PlaybookRepository:
     """Redis-backed repository for playbook storage."""
 
-    def __init__(self, host: str = "localhost", port: int = 6379, db: int = 0):
+    def __init__(self, host: str = "localhost", port: int = 6379, db: int = 0, 
+                 timeseries_repo: Optional[TimeseriesRepository] = None):
         """Initialize Redis connection for storing playbooks."""
         self._redis_client = redis.Redis(host=host, port=port, db=db, decode_responses=True)
+        self._timeseries_repo = timeseries_repo
 
     def _serialize_playbook(self, playbook: Playbook) -> str:
         """
@@ -51,12 +55,13 @@ class PlaybookRepository:
         else:
             self._redis_client.set(key, serialized_data)
 
-    def get(self, symbol: str) -> Playbook | None:
+    def get(self, symbol: str, enrich_with_timeseries: bool = True) -> Playbook | None:
         """
-        Retrieve a playbook from Redis by symbol.
+        Retrieve a playbook from Redis by symbol and optionally enrich with latest timeseries data.
 
         Args:
             symbol: The symbol to retrieve
+            enrich_with_timeseries: Whether to enrich the playbook with latest timeseries data
 
         Returns:
             Playbook object if found, None otherwise
@@ -65,7 +70,24 @@ class PlaybookRepository:
         data = self._redis_client.get(key)
 
         if data:
-            return self._deserialize_playbook(data)
+            playbook = self._deserialize_playbook(data)
+            
+            # Enrich with latest timeseries data if requested and timeseries repo is available
+            if enrich_with_timeseries and self._timeseries_repo:
+                # Get all exchanges from the timeseries data
+                # We need to know which exchanges have data for this symbol
+                # For now, we'll try common exchanges - this could be improved
+                common_exchanges = ["binance", "bybit", "htx"]
+                latest_data_all = self._timeseries_repo.get_latest_orderbook_data_all_exchanges(
+                    symbol, common_exchanges
+                )
+                
+                # Use the first available exchange's data for enrichment
+                if latest_data_all:
+                    first_exchange_data = next(iter(latest_data_all.values()))
+                    playbook.latest_data = first_exchange_data
+            
+            return playbook
         return None
 
     def delete(self, symbol: str) -> bool:
