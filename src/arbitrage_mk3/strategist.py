@@ -1,4 +1,5 @@
 """Strategist for analyzing arbitrage opportunities."""
+import asyncio
 from arbitrage_mk3.config import settings
 from arbitrage_mk3.models import (
     Action,
@@ -12,6 +13,7 @@ from arbitrage_mk3.models import (
     Stage,
 )
 from arbitrage_mk3.playbook import PlaybookRepository
+from arbitrage_mk3.timeseries_repository import TimeseriesRepository
 
 
 class Strategist:
@@ -20,6 +22,8 @@ class Strategist:
     def __init__(
         self,
         playbook_repo: PlaybookRepository,
+        timeseries_repo: TimeseriesRepository,
+        exchanges: list,
     ):
         """
         Initialize the strategist.
@@ -28,10 +32,37 @@ class Strategist:
             playbook_repo: Repository for fetching playbooks
         """
         self._playbook_repo = playbook_repo
+        self._timeseries_repo = timeseries_repo
+        # Capture exchange ids for scanning latest data
+        try:
+            self._exchange_ids = [ex.id for ex in exchanges]
+        except Exception:
+            self._exchange_ids = []
         self._min_spread_threshold = settings.STRATEGIST_MIN_SPREAD_THRESHOLD
         self._min_volume_usdt = settings.STRATEGIST_MIN_VOLUME_USDT
 
-    def _analyze_playbook(self, playbook: Playbook) -> PlaybookStrategy:
+    async def _fetch_latest_for_symbol(self, symbol: str) -> dict[str, dict]:
+        """Fetch latest per-exchange data concurrently for a symbol using RedisTimeSeries."""
+        tasks = [
+            asyncio.to_thread(self._timeseries_repo.get_latest_orderbook_data, exchange_name, symbol)
+            for exchange_name in self._exchange_ids
+        ]
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+        exchange_to_data: dict[str, dict] = {}
+        for exchange_name, latest in zip(self._exchange_ids, results):
+            if isinstance(latest, Exception) or latest is None:
+                continue
+            if latest.highest_bid is None or latest.lowest_ask is None:
+                continue
+            exchange_to_data[exchange_name] = {
+                "best_bid": float(latest.highest_bid) if latest.highest_bid is not None else 0.0,
+                "best_ask": float(latest.lowest_ask) if latest.lowest_ask is not None else float("inf"),
+                "bid_volume": float(latest.bid_size) if latest.bid_size is not None else 0.0,
+                "ask_volume": float(latest.ask_size) if latest.ask_size is not None else 0.0,
+            }
+        return exchange_to_data
+
+    async def _analyze_playbook(self, playbook: Playbook) -> PlaybookStrategy:
         """
         Analyze a playbook for arbitrage opportunities across all exchange pairs.
 
@@ -43,26 +74,30 @@ class Strategist:
         """
         opportunities = []
         
-        # Get all exchanges from the playbook
-        exchanges = playbook.data.exchanges
-        exchange_names = list(exchanges.keys())
+        # Fetch latest data for this symbol across configured exchanges concurrently
+        exchange_to_data = await self._fetch_latest_for_symbol(playbook.symbol)
         
         # Compare every pair of exchanges
-        for i, exchange1_name in enumerate(exchange_names):
-            for exchange2_name in exchange_names[i+1:]:
-                exchange1_ob = exchanges[exchange1_name]
-                exchange2_ob = exchanges[exchange2_name]
-                
-                # Get best bid (highest buy price) and ask (lowest sell price) from each exchange
-                ex1_best_bid = exchange1_ob.bids[0][0] if exchange1_ob.bids else 0
-                ex1_best_ask = exchange1_ob.asks[0][0] if exchange1_ob.asks else float("inf")
-                ex1_bid_volume = exchange1_ob.bids[0][1] if exchange1_ob.bids else 0
-                ex1_ask_volume = exchange1_ob.asks[0][1] if exchange1_ob.asks else 0
+        valid_exchanges = list(exchange_to_data.keys())
+        for i, exchange1_name in enumerate(valid_exchanges):
+            for exchange2_name in valid_exchanges[i+1:]:
+                ex1 = exchange_to_data[exchange1_name]
+                ex2 = exchange_to_data[exchange2_name]
 
-                ex2_best_bid = exchange2_ob.bids[0][0] if exchange2_ob.bids else 0
-                ex2_best_ask = exchange2_ob.asks[0][0] if exchange2_ob.asks else float("inf")
-                ex2_bid_volume = exchange2_ob.bids[0][1] if exchange2_ob.bids else 0
-                ex2_ask_volume = exchange2_ob.asks[0][1] if exchange2_ob.asks else 0
+                # Get best bid (highest buy price) and ask (lowest sell price) from each exchange
+                ex1_best_bid = ex1["best_bid"]
+                ex1_best_ask = ex1["best_ask"]
+                ex1_bid_volume = ex1["bid_volume"]
+                ex1_ask_volume = ex1["ask_volume"]
+
+                ex2_best_bid = ex2["best_bid"]
+                ex2_best_ask = ex2["best_ask"]
+                ex2_bid_volume = ex2["bid_volume"]
+                ex2_ask_volume = ex2["ask_volume"]
+
+                print("Exchange latest data")
+                print(ex1)
+                print(ex2)
 
                 # Opportunity 1: Buy on exchange1, sell on exchange2
                 if ex1_best_ask < ex2_best_bid:
@@ -297,24 +332,25 @@ class Strategist:
                     print(f"  {line}")
             print()
 
-    def run(self) -> list[tuple[str, PlaybookStrategy]]:
+    async def run(self) -> list[tuple[str, PlaybookStrategy]]:
         """
-        Run one iteration of strategy analysis on all stored playbooks.
+        Run one iteration of strategy analysis on all stored playbooks using latest TS data.
 
         Returns:
             List of tuples containing (symbol, strategy) for each analyzed playbook
         """
-        symbols = self._playbook_repo.get_all_symbols()
+        symbols = await asyncio.to_thread(self._playbook_repo.get_all_symbols)
         results = []
 
         for symbol in symbols:
-            playbook = self._playbook_repo.get(symbol)
+            # Fetch the playbook (do not enrich here; we read TS directly)
+            playbook = await asyncio.to_thread(self._playbook_repo.get, symbol, False)
             if playbook:
-                strategy = self._analyze_playbook(playbook)
+                strategy = await self._analyze_playbook(playbook)
 
                 # Update the playbook with the new strategy
                 playbook.strategy = strategy
-                self._playbook_repo.store(playbook)
+                await asyncio.to_thread(self._playbook_repo.store, playbook)
 
                 results.append((symbol, strategy))
 
@@ -344,20 +380,18 @@ class Strategist:
 
         return results
 
-    def run_continuous(self) -> None:
+    async def run_continuous(self) -> None:
         """
-        Run strategy analysis continuously at specified intervals.
+        Run strategy analysis continuously at 1-second intervals and print results.
         """
-        import time
-
-        print(f"🔍 [Strategist] Started (interval: {settings.STRATEGIST_SCAN_INTERVAL}s)")
+        print(f"🔍 [Strategist] Started (interval: 1s)")
         print(f"   Min spread threshold: {self._min_spread_threshold}%")
         print(f"   Min volume: ${self._min_volume_usdt} USDT")
 
         try:
             while True:
                 print(f"🔍 [Strategist] Analyzing playbooks...")
-                self.run()
-                time.sleep(settings.STRATEGIST_SCAN_INTERVAL)
+                await self.run()
+                await asyncio.sleep(1)
         except KeyboardInterrupt:
             print("\n⏹️  [Strategist] Stopped")

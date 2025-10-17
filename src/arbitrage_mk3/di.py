@@ -20,6 +20,6 @@ class Container(containers.DeclarativeContainer):
     )
 
     scanner = providers.Singleton(Scanner, playbook_repo=playbook_repo, timeseries_repo=timeseries_repo, exchanges=exchanges)
-    strategist = providers.Singleton(Strategist, playbook_repo=playbook_repo)
+    strategist = providers.Singleton(Strategist, playbook_repo=playbook_repo, timeseries_repo=timeseries_repo, exchanges=exchanges)
 
     engine = providers.Singleton(Engine, playbook_repo=playbook_repo, exchanges=exchanges)
