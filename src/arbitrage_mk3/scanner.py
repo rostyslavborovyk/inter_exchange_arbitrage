@@ -4,6 +4,7 @@ import datetime
 import gzip
 import json
 import uuid
+from dataclasses import dataclass
 
 import websockets
 
@@ -11,6 +12,15 @@ from arbitrage_mk3.config import settings
 from arbitrage_mk3.exchanges import CustomExchangeAsync
 from arbitrage_mk3.models import OrderBookCollection, Playbook, PlaybookData, OrderBook
 from arbitrage_mk3.playbook import PlaybookRepository
+
+
+@dataclass
+class OrderBookUpdate:
+    """Message structure for order book updates in the queue."""
+    exchange_id: str
+    symbol: str
+    order_book: OrderBook
+    timestamp: datetime.datetime
 
 
 class Scanner:
@@ -21,6 +31,8 @@ class Scanner:
         self._symbols = settings.SCANNER_SYMBOLS
         self._exchanges = exchanges
         self._playbook_repo = playbook_repo
+        self._order_book_queue: asyncio.Queue[OrderBookUpdate] = asyncio.Queue()
+        self._shutdown_event = asyncio.Event()
 
     async def prewarm(self) -> None:
         """Prewarm the exchanges by fetching initial order books."""
@@ -78,6 +90,86 @@ class Scanner:
             all_order_books.update(result)
 
         return OrderBookCollection(exchanges=all_order_books)
+
+    async def _queue_consumer(self) -> None:
+        """
+        Consumer coroutine that reads order book updates from the queue and stores them to Redis.
+        This runs continuously until shutdown is requested.
+        """
+        print("🔄 [Queue Consumer] Started")
+        total_updates = 0
+
+        while not self._shutdown_event.is_set():
+            try:
+                # Wait for an order book update with a timeout to allow checking shutdown
+                try:
+                    update = await asyncio.wait_for(
+                        self._order_book_queue.get(), 
+                        timeout=1.0
+                    )
+                except asyncio.TimeoutError:
+                    continue
+                
+                # Process the order book update
+                await self._process_order_book_update(update)
+                total_updates += 1
+                if total_updates % 50 == 0:
+                    print(
+                        f"Queue stats: size - {self._order_book_queue.qsize()}, "
+                        f"total updates - {total_updates}"
+                    )
+
+                # Mark task as done
+                self._order_book_queue.task_done()
+                
+            except Exception as e:
+                print(f"❌ [Queue Consumer] Error processing update: {e}")
+                continue
+        
+        print("⏹️  [Queue Consumer] Stopped")
+
+    async def _process_order_book_update(self, update: OrderBookUpdate) -> None:
+        """
+        Process a single order book update and store it as a playbook.
+        """
+        symbol = update.symbol
+        exchange_id = update.exchange_id
+        order_book = update.order_book
+        
+        # Get existing playbook or create new one
+        existing_playbook = self._playbook_repo.get(symbol)
+        now = datetime.datetime.now()
+        
+        if existing_playbook:
+            # Update existing playbook's order book for this exchange
+            symbol_order_books = existing_playbook.data.exchanges.copy()
+            symbol_order_books[exchange_id] = order_book
+            
+            playbook_data = PlaybookData(
+                exchanges=symbol_order_books,
+                created_at=existing_playbook.data.created_at,
+                updated_at=now
+            )
+            
+            playbook = Playbook(
+                id=existing_playbook.id,
+                symbol=symbol,
+                data=playbook_data,
+                strategy=existing_playbook.strategy,
+                execution=existing_playbook.execution
+            )
+        else:
+            # Create new playbook with this exchange's order book
+            playbook_data = PlaybookData(
+                exchanges={exchange_id: order_book},
+                created_at=now,
+                updated_at=now
+            )
+            
+            playbook = Playbook(id=str(uuid.uuid4()), symbol=symbol, data=playbook_data)
+        
+        # Store the updated playbook
+        self._playbook_repo.store(playbook)
 
     async def run(self) -> None:
         """
@@ -200,40 +292,16 @@ class Scanner:
                                 nonce=None
                             )
                             
-                            # Store as playbook
-                            now = datetime.datetime.now()
-                            existing_playbook = self._playbook_repo.get(symbol)
+                            # Send order book update to queue instead of direct storage
+                            update = OrderBookUpdate(
+                                exchange_id=exchange.id,
+                                symbol=symbol,
+                                order_book=order_book,
+                                timestamp=datetime.datetime.now()
+                            )
                             
-                            if existing_playbook:
-                                # Update existing playbook's order book for this exchange
-                                symbol_order_books = existing_playbook.data.exchanges.copy()
-                                symbol_order_books[exchange.id] = order_book
-                                
-                                playbook_data = PlaybookData(
-                                    exchanges=symbol_order_books,
-                                    created_at=existing_playbook.data.created_at,
-                                    updated_at=now
-                                )
-                                
-                                playbook = Playbook(
-                                    id=existing_playbook.id,
-                                    symbol=symbol,
-                                    data=playbook_data,
-                                    strategy=existing_playbook.strategy,
-                                    execution=existing_playbook.execution
-                                )
-                            else:
-                                # Create new playbook with this exchange's order book
-                                playbook_data = PlaybookData(
-                                    exchanges={exchange.id: order_book},
-                                    created_at=now,
-                                    updated_at=now
-                                )
-                                
-                                playbook = Playbook(id=str(uuid.uuid4()), symbol=symbol, data=playbook_data)
-                            
-                            self._playbook_repo.store(playbook)
-                        
+                            await self._order_book_queue.put(update)
+
                         except Exception as e:
                             print(f"⚠️  [{exchange.id}] Message processing error for {symbol}: {e}")
                             continue
@@ -249,36 +317,50 @@ class Scanner:
         """
         Run scanner continuously using WebSocket connections for real-time updates.
         Each exchange-symbol pair maintains its own WebSocket connection.
+        Uses a queue-based architecture where WebSocket handlers send data to a queue,
+        and a separate consumer coroutine processes the queue and stores data to Redis.
         """
         exchange_names = ', '.join(exchange.id for exchange in self._exchanges)
         print(f"🚀 [Scanner WebSocket] Started")
         print(f"   Exchanges: {exchange_names}")
         print(f"   Symbols: {', '.join(self._symbols)}")
         
-        # Create tasks for each exchange-symbol pair
-        tasks = []
+        # Create tasks for each exchange-symbol pair (producers)
+        producer_tasks = []
         for exchange in self._exchanges:
             for symbol in self._symbols:
                 task = asyncio.create_task(
                     self._handle_websocket_stream(exchange, symbol),
-                    name=f"{exchange.id}-{symbol}"
+                    name=f"producer-{exchange.id}-{symbol}"
                 )
-                tasks.append(task)
+                producer_tasks.append(task)
+        
+        # Create queue consumer task
+        consumer_task = asyncio.create_task(
+            self._queue_consumer(),
+            name="queue-consumer"
+        )
+        
+        # Combine all tasks
+        all_tasks = producer_tasks + [consumer_task]
         
         try:
-            # Run all WebSocket streams concurrently
-            await asyncio.gather(*tasks)
+            # Run all tasks concurrently
+            await asyncio.gather(*all_tasks)
         except KeyboardInterrupt:
             print("\n⏹️  [Scanner WebSocket] Stopped")
         finally:
+            # Signal shutdown to consumer
+            self._shutdown_event.set()
+            
             # Cancel all tasks
-            for task in tasks:
+            for task in all_tasks:
                 task.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
+            await asyncio.gather(*all_tasks, return_exceptions=True)
             
             # Close all exchange connections
             await self.close()
-    
+
     async def close(self) -> None:
         """Close all exchange connections."""
         tasks = [exchange.close() for exchange in self._exchanges]
