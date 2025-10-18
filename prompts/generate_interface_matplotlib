@@ -1,0 +1,7 @@
+Analyse the logic of @analyse.py 
+
+I want to be able to plot the data from playbook and latest data on a graph and 
+update it in real time, in the same way it works in @analyse.py  
+The update should be done once every 100ms.
+The new logic should be placed in a new file called dashboard.py
+Use matplotlib.
