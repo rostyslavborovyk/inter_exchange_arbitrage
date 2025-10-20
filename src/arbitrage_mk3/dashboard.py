@@ -55,6 +55,7 @@ class RealTimeDashboard:
         self.axes = None
         self.lines = {}
         self.annotations = {}
+        self.exchange_price_texts: dict[str, any] = {}
         
         # Control flags
         self.running = False
@@ -145,6 +146,17 @@ class RealTimeDashboard:
                     self.lines[f'spread_{other_exchange}_{exchange}'] = ax_spread.plot([], [], 
                         label=f'{other_exchange.upper()} → {exchange.upper()}', 
                         color=color, alpha=0.7, linewidth=1)[0]
+
+            # Right-side labels for current bid/ask per exchange (stacked in one column)
+            y_pos = 0.98 - i * 0.18
+            text_color = self.lines[f'{exchange}_bid'].get_color()
+            self.exchange_price_texts[exchange] = ax_main.text(
+                1.30, y_pos,
+                f"{exchange.upper()}\nBid: —\nAsk: —",
+                transform=ax_main.transAxes,
+                ha='left', va='top', fontsize=9, color=text_color,
+                bbox=dict(boxstyle='round,pad=0.3', fc='white', alpha=0.8)
+            )
         
         # Add legends
         ax_main.legend(bbox_to_anchor=(1.05, 1), loc='upper left')
@@ -167,6 +179,8 @@ class RealTimeDashboard:
         cursor = Cursor(ax_main, useblit=True, color='red', linewidth=1)
         
         plt.tight_layout()
+        # Leave room on the right for exchange price labels
+        self.fig.subplots_adjust(right=0.60)
     
     def _update_plots(self):
         """Update all plots with latest data."""
@@ -195,6 +209,16 @@ class RealTimeDashboard:
                     # Update ask line
                     if f'{exchange}_ask' in self.lines:
                         self.lines[f'{exchange}_ask'].set_data(timestamps, asks)
+
+                    # Update right-side current price labels
+                    if exchange in self.exchange_price_texts:
+                        last_bid = bids[-1] if bids else None
+                        last_ask = asks[-1] if asks else None
+                        bid_str = f"{last_bid:.6f}" if last_bid is not None else "—"
+                        ask_str = f"{last_ask:.6f}" if last_ask is not None else "—"
+                        self.exchange_price_texts[exchange].set_text(
+                            f"{exchange.upper()}\nBid: {bid_str}\nAsk: {ask_str}"
+                        )
             
             # Update spread plot
             ax_spread = self.axes[1]
@@ -234,12 +258,17 @@ class RealTimeDashboard:
                     else:
                         # Fallback to configured range if no data
                         ax.set_ylim(self.price_range[0], self.price_range[1])
-                    
-                    # Set time window for x-axis
+
+                    # Set time window for x-axis (and align spreads axis to match)
                     if self.data_buffer and any(self.data_buffer.values()):
                         current_time = datetime.datetime.now()
                         start_time = current_time - datetime.timedelta(minutes=self.time_window_minutes)
                         ax.set_xlim(start_time, current_time)
+                        # Keep arbitrage spreads x-axis aligned with the main plot
+                        self.axes[1].set_xlim(start_time, current_time)
+                elif i == 1:  # Spreads plot - autoscale only Y, keep X aligned to main
+                    ax.relim()
+                    ax.autoscale_view(scalex=False, scaley=True)
                 else:
                     ax.relim()
                     ax.autoscale_view()

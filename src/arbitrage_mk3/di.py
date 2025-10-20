@@ -30,7 +30,7 @@ class Container(containers.DeclarativeContainer):
         exchanges=exchanges,
         update_interval_ms=100,
         price_range=(109000, 111000),  # Updated to be closer to current BTC prices
-        time_window_minutes=1,
+        time_window_minutes=10,
     )
 
     engine = providers.Singleton(Engine, playbook_repo=playbook_repo, exchanges=exchanges)
