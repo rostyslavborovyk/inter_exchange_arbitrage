@@ -1,5 +1,6 @@
 from dependency_injector import containers, providers
 
+from arbitrage_mk3.dashboard import RealTimeDashboard
 from arbitrage_mk3.engine import Engine
 from arbitrage_mk3.exchanges import CustomBYBITAsync, CustomBinanceAsync, CustomHTXAsync
 from arbitrage_mk3.playbook import PlaybookRepository
@@ -22,5 +23,14 @@ class Container(containers.DeclarativeContainer):
 
     scanner = providers.Singleton(Scanner, playbook_repo=playbook_repo, timeseries_repo=timeseries_repo, exchanges=exchanges)
     strategist = providers.Singleton(Strategist, playbook_repo=playbook_repo, timeseries_repo=timeseries_repo, exchanges=exchanges)
+    dashboard = providers.Singleton(RealTimeDashboard,
+        playbook_repo=playbook_repo,
+        timeseries_repo=timeseries_repo,
+        symbol="BTC",
+        exchanges=exchanges,
+        update_interval_ms=100,
+        price_range=(106800, 107000),
+        time_window_minutes=1,
+    )
 
     engine = providers.Singleton(Engine, playbook_repo=playbook_repo, exchanges=exchanges)

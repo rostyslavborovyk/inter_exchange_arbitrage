@@ -1,16 +1,13 @@
 """Real-time dashboard for monitoring arbitrage opportunities and playbook data."""
-import asyncio
 import datetime
 import threading
 import time
-from typing import Optional, Dict, List, Tuple
 import pandas as pd
 import matplotlib.pyplot as plt
-import matplotlib.animation as animation
+from ccxt.async_support import Exchange
 from matplotlib.widgets import Cursor
-import numpy as np
 
-from arbitrage_mk3.models import Playbook, LatestOrderbookData
+from arbitrage_mk3.models import LatestOrderbookData
 from arbitrage_mk3.playbook import PlaybookRepository
 from arbitrage_mk3.timeseries_repository import TimeseriesRepository
 
@@ -22,10 +19,10 @@ class RealTimeDashboard:
                  playbook_repo: PlaybookRepository,
                  timeseries_repo: TimeseriesRepository,
                  symbol: str,
-                 exchanges: List[str],
+                 exchanges: list[Exchange],
                  update_interval_ms: int = 100,
                  max_data_points: int = 1000,
-                 price_range: Tuple[float, float] = (100000, 120000),
+                 price_range: tuple[float, float] = (100000, 120000),
                  time_window_minutes: int = 1):
         """
         Initialize the real-time dashboard.
@@ -43,14 +40,14 @@ class RealTimeDashboard:
         self.playbook_repo = playbook_repo
         self.timeseries_repo = timeseries_repo
         self.symbol = symbol
-        self.exchanges = exchanges
+        self.exchanges = [e.id for e in exchanges]
         self.update_interval_ms = update_interval_ms
         self.max_data_points = max_data_points
         self.price_range = price_range
         self.time_window_minutes = time_window_minutes
         
         # Data storage
-        self.data_buffer: Dict[str, List[Tuple[datetime.datetime, float, float]]] = {}
+        self.data_buffer: dict[str, list[tuple[datetime.datetime, float, float]]] = {}
         # Format: {exchange: [(timestamp, bid, ask), ...]}
         
         # Matplotlib setup
@@ -65,9 +62,9 @@ class RealTimeDashboard:
         
         # Initialize data buffers
         for exchange in exchanges:
-            self.data_buffer[exchange] = []
+            self.data_buffer[exchange.id] = []
     
-    def _get_latest_data(self) -> Dict[str, LatestOrderbookData]:
+    def _get_latest_data(self) -> dict[str, LatestOrderbookData]:
         """Get latest orderbook data from all exchanges."""
         latest_data = {}
         for exchange in self.exchanges:
@@ -172,7 +169,7 @@ class RealTimeDashboard:
         """Update all plots with latest data."""
         if not self.data_buffer or not any(self.data_buffer.values()):
             return
-        
+
         # Update main price plot
         ax_main = self.axes[0]
         for exchange in self.exchanges:
@@ -320,7 +317,7 @@ class RealTimeDashboard:
         
         print("✅ Dashboard stopped")
     
-    def get_current_spreads(self) -> Dict[str, float]:
+    def get_current_spreads(self) -> dict[str, float]:
         """Get current arbitrage spreads between exchanges."""
         spreads = {}
         latest_data = self._get_latest_data()
@@ -343,47 +340,3 @@ class RealTimeDashboard:
                         spreads[f'{ex2}_to_{ex1}'] = spread_2_to_1
         
         return spreads
-
-
-def create_dashboard(symbol: str, 
-                    exchanges: List[str],
-                    playbook_repo: PlaybookRepository,
-                    timeseries_repo: TimeseriesRepository,
-                    update_interval_ms: int = 100,
-                    price_range: Tuple[float, float] = (100000, 120000),
-                    time_window_minutes: int = 1) -> RealTimeDashboard:
-    """
-    Create a real-time dashboard for monitoring arbitrage opportunities.
-    
-    Args:
-        symbol: Trading symbol to monitor
-        exchanges: List of exchange names
-        playbook_repo: Playbook repository
-        timeseries_repo: Timeseries repository
-        update_interval_ms: Update interval in milliseconds
-        price_range: Tuple of (min_price, max_price) for the main chart
-        time_window_minutes: Time window in minutes to display
-        
-    Returns:
-        RealTimeDashboard instance
-    """
-    return RealTimeDashboard(
-        playbook_repo=playbook_repo,
-        timeseries_repo=timeseries_repo,
-        symbol=symbol,
-        exchanges=exchanges,
-        update_interval_ms=update_interval_ms,
-        price_range=price_range,
-        time_window_minutes=time_window_minutes
-    )
-
-
-async def main():
-    """Example usage of the real-time dashboard."""
-    # This would typically be called from your main application
-    # with proper dependency injection
-    pass
-
-
-if __name__ == '__main__':
-    asyncio.run(main())
