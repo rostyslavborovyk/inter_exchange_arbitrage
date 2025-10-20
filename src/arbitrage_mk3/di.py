@@ -29,7 +29,7 @@ class Container(containers.DeclarativeContainer):
         symbol="BTC",
         exchanges=exchanges,
         update_interval_ms=100,
-        price_range=(106800, 107000),
+        price_range=(109000, 111000),  # Updated to be closer to current BTC prices
         time_window_minutes=1,
     )
 

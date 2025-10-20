@@ -75,28 +75,31 @@ class RealTimeDashboard:
     
     def _update_data_buffer(self):
         """Update the data buffer with latest data from timeseries."""
-        latest_data = self._get_latest_data()
-        current_time = datetime.datetime.now()
-        cutoff_time = current_time - datetime.timedelta(minutes=self.time_window_minutes)
-        
-        for exchange, data in latest_data.items():
-            if exchange in self.data_buffer:
-                # Add new data point
-                self.data_buffer[exchange].append((
-                    current_time,
-                    data.highest_bid,
-                    data.lowest_ask
-                ))
-                
-                # Filter data to only keep data within the time window
-                self.data_buffer[exchange] = [
-                    point for point in self.data_buffer[exchange] 
-                    if point[0] >= cutoff_time
-                ]
-                
-                # Also keep only the last max_data_points as a safety measure
-                if len(self.data_buffer[exchange]) > self.max_data_points:
-                    self.data_buffer[exchange] = self.data_buffer[exchange][-self.max_data_points:]
+        try:
+            latest_data = self._get_latest_data()
+            current_time = datetime.datetime.now()
+            cutoff_time = current_time - datetime.timedelta(minutes=self.time_window_minutes)
+            
+            for exchange, data in latest_data.items():
+                if exchange in self.data_buffer and data.highest_bid is not None and data.lowest_ask is not None:
+                    # Add new data point
+                    self.data_buffer[exchange].append((
+                        current_time,
+                        data.highest_bid,
+                        data.lowest_ask
+                    ))
+                    
+                    # Filter data to only keep data within the time window
+                    self.data_buffer[exchange] = [
+                        point for point in self.data_buffer[exchange] 
+                        if point[0] >= cutoff_time
+                    ]
+                    
+                    # Also keep only the last max_data_points as a safety measure
+                    if len(self.data_buffer[exchange]) > self.max_data_points:
+                        self.data_buffer[exchange] = self.data_buffer[exchange][-self.max_data_points:]
+        except Exception as e:
+            print(f"Error updating data buffer: {e}")
     
     def _setup_plots(self):
         """Setup the matplotlib plots and axes."""
@@ -167,61 +170,84 @@ class RealTimeDashboard:
     
     def _update_plots(self):
         """Update all plots with latest data."""
-        if not self.data_buffer or not any(self.data_buffer.values()):
-            return
+        try:
+            if not self.data_buffer or not any(self.data_buffer.values()):
+                return
 
-        # Update main price plot
-        ax_main = self.axes[0]
-        for exchange in self.exchanges:
-            if exchange in self.data_buffer and self.data_buffer[exchange]:
-                data = self.data_buffer[exchange]
-                timestamps = [point[0] for point in data]
-                bids = [point[1] for point in data]
-                asks = [point[2] for point in data]
-                
-                # Update bid line
-                self.lines[f'{exchange}_bid'].set_data(timestamps, bids)
-                # Update ask line
-                self.lines[f'{exchange}_ask'].set_data(timestamps, asks)
-        
-        # Update spread plot
-        ax_spread = self.axes[1]
-        if len(self.exchanges) >= 2:
-            # Calculate spreads between exchanges
-            for i in range(1, len(self.exchanges)):
-                exchange1 = self.exchanges[0]
-                exchange2 = self.exchanges[i]
-                
-                if (exchange1 in self.data_buffer and self.data_buffer[exchange1] and
-                    exchange2 in self.data_buffer and self.data_buffer[exchange2]):
+            # Update main price plot
+            ax_main = self.axes[0]
+            all_prices = []
+            
+            for exchange in self.exchanges:
+                if exchange in self.data_buffer and self.data_buffer[exchange]:
+                    data = self.data_buffer[exchange]
+                    timestamps = [point[0] for point in data]
+                    bids = [point[1] for point in data]
+                    asks = [point[2] for point in data]
                     
-                    # Align timestamps and calculate spread
-                    data1 = self.data_buffer[exchange1]
-                    data2 = self.data_buffer[exchange2]
+                    # Collect all prices for dynamic range calculation
+                    all_prices.extend(bids)
+                    all_prices.extend(asks)
                     
-                    # Simple alignment: use the shorter dataset
-                    min_len = min(len(data1), len(data2))
-                    if min_len > 0:
-                        timestamps = [data1[i][0] for i in range(min_len)]
-                        spreads = [data2[i][1] - data1[i][2] for i in range(min_len)]  # bid2 - ask1
+                    # Update bid line
+                    if f'{exchange}_bid' in self.lines:
+                        self.lines[f'{exchange}_bid'].set_data(timestamps, bids)
+                    # Update ask line
+                    if f'{exchange}_ask' in self.lines:
+                        self.lines[f'{exchange}_ask'].set_data(timestamps, asks)
+            
+            # Update spread plot
+            ax_spread = self.axes[1]
+            if len(self.exchanges) >= 2:
+                # Calculate spreads between exchanges
+                for i in range(1, len(self.exchanges)):
+                    exchange1 = self.exchanges[0]
+                    exchange2 = self.exchanges[i]
+                    
+                    if (exchange1 in self.data_buffer and self.data_buffer[exchange1] and
+                        exchange2 in self.data_buffer and self.data_buffer[exchange2]):
                         
-                        self.lines[f'spread_{exchange1}_{exchange2}'].set_data(timestamps, spreads)
-        
-        # Auto-scale axes (except main plot which has fixed price range)
-        for i, ax in enumerate(self.axes):
-            if i == 0:  # Main price plot - keep fixed price range
-                ax.set_ylim(self.price_range[0], self.price_range[1])
-                # Set time window for x-axis
-                if self.data_buffer and any(self.data_buffer.values()):
-                    current_time = datetime.datetime.now()
-                    start_time = current_time - datetime.timedelta(minutes=self.time_window_minutes)
-                    ax.set_xlim(start_time, current_time)
-            else:
-                ax.relim()
-                ax.autoscale_view()
-        
-        # Update the display
-        self.fig.canvas.draw_idle()
+                        # Align timestamps and calculate spread
+                        data1 = self.data_buffer[exchange1]
+                        data2 = self.data_buffer[exchange2]
+                        
+                        # Simple alignment: use the shorter dataset
+                        min_len = min(len(data1), len(data2))
+                        if min_len > 0:
+                            timestamps = [data1[i][0] for i in range(min_len)]
+                            spreads = [data2[i][1] - data1[i][2] for i in range(min_len)]  # bid2 - ask1
+                            
+                            spread_key = f'spread_{exchange1}_{exchange2}'
+                            if spread_key in self.lines:
+                                self.lines[spread_key].set_data(timestamps, spreads)
+            
+            # Auto-scale axes
+            for i, ax in enumerate(self.axes):
+                if i == 0:  # Main price plot - use dynamic price range
+                    if all_prices:
+                        min_price = min(all_prices)
+                        max_price = max(all_prices)
+                        # Add some padding (1% on each side)
+                        price_range = max_price - min_price
+                        padding = price_range * 0.01
+                        ax.set_ylim(min_price - padding, max_price + padding)
+                    else:
+                        # Fallback to configured range if no data
+                        ax.set_ylim(self.price_range[0], self.price_range[1])
+                    
+                    # Set time window for x-axis
+                    if self.data_buffer and any(self.data_buffer.values()):
+                        current_time = datetime.datetime.now()
+                        start_time = current_time - datetime.timedelta(minutes=self.time_window_minutes)
+                        ax.set_xlim(start_time, current_time)
+                else:
+                    ax.relim()
+                    ax.autoscale_view()
+            
+            # Update the display
+            self.fig.canvas.draw_idle()
+        except Exception as e:
+            print(f"Error updating plots: {e}")
     
     def _data_update_loop(self):
         """Background thread for updating data."""
