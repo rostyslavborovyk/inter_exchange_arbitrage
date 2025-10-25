@@ -3,17 +3,17 @@ import redis
 from typing import Optional
 
 from arbitrage_mk3.models import Playbook
-from arbitrage_mk3.timeseries_repository import TimeseriesRepository
+from arbitrage_mk3.market_data.orderbook_repository import OrderbookRepository
 
 
 class PlaybookRepository:
     """Redis-backed repository for playbook storage."""
 
-    def __init__(self, host: str = "localhost", port: int = 6379, db: int = 0, 
-                 timeseries_repo: Optional[TimeseriesRepository] = None):
+    def __init__(self, host: str = "localhost", port: int = 6379, db: int = 0,
+                 orderbook_repo: Optional[OrderbookRepository] = None):
         """Initialize Redis connection for storing playbooks."""
         self._redis_client = redis.Redis(host=host, port=port, db=db, decode_responses=True)
-        self._timeseries_repo = timeseries_repo
+        self._orderbook_repo = orderbook_repo
 
     def _serialize_playbook(self, playbook: Playbook) -> str:
         """
@@ -73,12 +73,12 @@ class PlaybookRepository:
             playbook = self._deserialize_playbook(data)
             
             # Enrich with latest timeseries data if requested and timeseries repo is available
-            if enrich_with_timeseries and self._timeseries_repo:
+            if enrich_with_timeseries and self._orderbook_repo:
                 # Get all exchanges from the timeseries data
                 # We need to know which exchanges have data for this symbol
                 # For now, we'll try common exchanges - this could be improved
                 common_exchanges = ["binance", "bybit", "htx"]
-                latest_data_all = self._timeseries_repo.get_latest_orderbook_data_all_exchanges(
+                latest_data_all = self._orderbook_repo.get_latest_orderbook_data_all_exchanges(
                     symbol, common_exchanges
                 )
                 

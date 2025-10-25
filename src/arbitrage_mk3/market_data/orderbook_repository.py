@@ -5,7 +5,7 @@ from typing import Optional
 from arbitrage_mk3.models import TimeseriesEntry, LatestOrderbookData
 
 
-class TimeseriesRepository:
+class OrderbookRepository:
     """Redis-backed repository for timeseries storage using RedisTimeSeries."""
 
     def __init__(self, host: str = "localhost", port: int = 6379, db: int = 0,

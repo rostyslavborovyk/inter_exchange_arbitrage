@@ -1,4 +1,4 @@
-"""Real-time dashboard for monitoring arbitrage opportunities and playbook data."""
+"""Real-time dashboard for monitoring arbitrage opportunities ."""
 import datetime
 import threading
 import time
@@ -8,16 +8,14 @@ from ccxt.async_support import Exchange
 from matplotlib.widgets import Cursor
 
 from arbitrage_mk3.models import LatestOrderbookData
-from arbitrage_mk3.playbook import PlaybookRepository
-from arbitrage_mk3.timeseries_repository import TimeseriesRepository
+from arbitrage_mk3.market_data.orderbook_repository import OrderbookRepository
 
 
 class RealTimeDashboard:
     """Real-time dashboard for monitoring arbitrage opportunities."""
 
     def __init__(self,
-                 playbook_repo: PlaybookRepository,
-                 timeseries_repo: TimeseriesRepository,
+                 orderbook_repo: OrderbookRepository,
                  symbol: str,
                  exchanges: list[Exchange],
                  update_interval_ms: int = 100,
@@ -28,8 +26,7 @@ class RealTimeDashboard:
         Initialize the real-time dashboard.
 
         Args:
-            playbook_repo: Repository for playbook data
-            timeseries_repo: Repository for timeseries data
+            orderbook_repo: Repository for timeseries data
             symbol: Trading symbol to monitor (e.g., "BTC", "XRP")
             exchanges: List of exchange names to monitor
             update_interval_ms: Update interval in milliseconds (default: 100ms)
@@ -37,8 +34,7 @@ class RealTimeDashboard:
             price_range: Tuple of (min_price, max_price) for the main chart (default: 100k-120k)
             time_window_minutes: Time window in minutes to display (default: 1 minute)
         """
-        self.playbook_repo = playbook_repo
-        self.timeseries_repo = timeseries_repo
+        self.orderbook_repo = orderbook_repo
         self.symbol = symbol
         self.exchanges = [e.id for e in exchanges]
         self.update_interval_ms = update_interval_ms
@@ -69,7 +65,7 @@ class RealTimeDashboard:
         """Get latest orderbook data from all exchanges."""
         latest_data = {}
         for exchange in self.exchanges:
-            data = self.timeseries_repo.get_latest_orderbook_data(exchange, self.symbol)
+            data = self.orderbook_repo.get_latest_orderbook_data(exchange, self.symbol)
             if data and data.highest_bid is not None and data.lowest_ask is not None:
                 latest_data[exchange] = data
         return latest_data

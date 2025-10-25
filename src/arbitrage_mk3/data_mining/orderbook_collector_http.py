@@ -7,8 +7,8 @@ import time
 from ccxt.async_support import Exchange
 from dependency_injector.wiring import Provide
 
-from arbitrage_mk3.di import Container
-from arbitrage_mk3.exchanges import CustomHTXAsync, CustomBYBITAsync, CustomBinanceAsync
+from arbitrage_mk3.core.di import Container
+from arbitrage_mk3.market_data.exchanges import CustomHTXAsync, CustomBYBITAsync, CustomBinanceAsync
 
 
 class OrderbookCollector:

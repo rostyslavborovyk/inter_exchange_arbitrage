@@ -5,16 +5,14 @@ import sys
 
 from dependency_injector.wiring import Provide
 
-from arbitrage_mk3.di import Container
-from arbitrage_mk3.engine import Engine
-from arbitrage_mk3.scanner import Scanner
-from arbitrage_mk3.strategist import Strategist
+from arbitrage_mk3.core.di import Container
+from arbitrage_mk3.market_data.scanner import Scanner
+from arbitrage_mk3.strategy.strategist import Strategist
 
 
 async def main(
     scanner: Scanner = Provide[Container.scanner],
     strategist: Strategist = Provide[Container.strategist],
-    engine: Engine = Provide[Container.engine],
 ) -> None:
     """
     Run the arbitrage flow asynchronously.

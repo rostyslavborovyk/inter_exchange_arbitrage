@@ -9,10 +9,9 @@ from typing import Any
 
 import websockets
 
-from arbitrage_mk3.exchanges import (
+from arbitrage_mk3.market_data.exchanges import (
     ExchangeWebSocketAdapter,
     HTXWebSocketAdapter,
-    BybitWebSocketAdapter,
     BinanceWebSocketAdapter,
 )
 

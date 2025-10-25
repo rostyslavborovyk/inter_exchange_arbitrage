@@ -2,8 +2,8 @@ import asyncio
 
 from dependency_injector.wiring import Provide
 
-from arbitrage_mk3.di import Container
-from arbitrage_mk3.exchanges import CustomBYBITAsync, CustomHTXAsync, CustomExchangeAsync
+from arbitrage_mk3.core.di import Container
+from arbitrage_mk3.market_data.exchanges import CustomBYBITAsync, CustomHTXAsync, CustomExchangeAsync
 
 
 async def main(

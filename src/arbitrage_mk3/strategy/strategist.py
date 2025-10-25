@@ -1,6 +1,6 @@
 """Strategist for analyzing arbitrage opportunities."""
 import asyncio
-from arbitrage_mk3.config import settings
+from arbitrage_mk3.core.config import settings
 from arbitrage_mk3.models import (
     Action,
     ActionType,
@@ -12,8 +12,7 @@ from arbitrage_mk3.models import (
     PlaybookStrategy,
     Stage,
 )
-from arbitrage_mk3.playbook import PlaybookRepository
-from arbitrage_mk3.timeseries_repository import TimeseriesRepository
+from arbitrage_mk3.market_data.orderbook_repository import OrderbookRepository
 
 
 class Strategist:
@@ -21,18 +20,13 @@ class Strategist:
 
     def __init__(
         self,
-        playbook_repo: PlaybookRepository,
-        timeseries_repo: TimeseriesRepository,
+        orderbook_repo: OrderbookRepository,
         exchanges: list,
     ):
         """
         Initialize the strategist.
-
-        Args:
-            playbook_repo: Repository for fetching playbooks
         """
-        self._playbook_repo = playbook_repo
-        self._timeseries_repo = timeseries_repo
+        self._orderbook_repo = orderbook_repo
         # Capture exchange ids for scanning latest data
         try:
             self._exchange_ids = [ex.id for ex in exchanges]
@@ -44,7 +38,7 @@ class Strategist:
     async def _fetch_latest_for_symbol(self, symbol: str) -> dict[str, dict]:
         """Fetch latest per-exchange data concurrently for a symbol using RedisTimeSeries."""
         tasks = [
-            asyncio.to_thread(self._timeseries_repo.get_latest_orderbook_data, exchange_name, symbol)
+            asyncio.to_thread(self._orderbook_repo.get_latest_orderbook_data, exchange_name, symbol)
             for exchange_name in self._exchange_ids
         ]
         results = await asyncio.gather(*tasks, return_exceptions=True)

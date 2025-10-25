@@ -3,16 +3,14 @@ import asyncio
 import datetime
 import gzip
 import json
-import uuid
 from dataclasses import dataclass
 
 import websockets
 
-from arbitrage_mk3.config import settings
-from arbitrage_mk3.exchanges import CustomExchangeAsync
-from arbitrage_mk3.models import OrderBookCollection, Playbook, OrderBook
-from arbitrage_mk3.playbook import PlaybookRepository
-from arbitrage_mk3.timeseries_repository import TimeseriesRepository
+from arbitrage_mk3.core.config import settings
+from arbitrage_mk3.market_data.exchanges import CustomExchangeAsync
+from arbitrage_mk3.models import OrderBookCollection, OrderBook
+from arbitrage_mk3.market_data.orderbook_repository import OrderbookRepository
 
 
 @dataclass
@@ -25,15 +23,14 @@ class OrderBookUpdate:
 
 
 class Scanner:
-    """Scans exchanges for arbitrage opportunities and stores playbooks."""
+    """Scans exchanges for arbitrage opportunities."""
 
-    def __init__(self, playbook_repo: PlaybookRepository, timeseries_repo: TimeseriesRepository, 
+    def __init__(self, orderbook_repo: OrderbookRepository,
                  exchanges: list[CustomExchangeAsync]):
         """Initialize the scanner with a list of async exchanges."""
         self._symbols = settings.SCANNER_SYMBOLS
         self._exchanges = exchanges
-        self._playbook_repo = playbook_repo
-        self._timeseries_repo = timeseries_repo
+        self._orderbook_repo = orderbook_repo
         self._order_book_queue: asyncio.Queue[OrderBookUpdate] = asyncio.Queue()
         self._shutdown_event = asyncio.Event()
 
@@ -134,7 +131,6 @@ class Scanner:
     async def _process_order_book_update(self, update: OrderBookUpdate) -> None:
         """
         Process a single order book update and store it as timeseries data.
-        Also ensures a basic playbook exists for the symbol.
         """
         symbol = update.symbol
         exchange_id = update.exchange_id
@@ -150,7 +146,7 @@ class Scanner:
         timestamp = float(order_book.timestamp) / 1000.0 if order_book.timestamp else datetime.datetime.now().timestamp()
         
         # Store orderbook data as timeseries
-        self._timeseries_repo.store_orderbook_data(
+        self._orderbook_repo.store_orderbook_data(
             exchange=exchange_id,
             symbol=symbol,
             timestamp=timestamp,
@@ -159,79 +155,11 @@ class Scanner:
             lowest_ask=lowest_ask,
             ask_size=ask_size
         )
-        
-        # Ensure a basic playbook exists for the symbol (without orderbook data)
-        existing_playbook = self._playbook_repo.get(symbol, enrich_with_timeseries=False)
-        
-        if not existing_playbook:
-            # Create a new basic playbook
-            playbook = Playbook(id=str(uuid.uuid4()), symbol=symbol)
-            self._playbook_repo.store(playbook)
-
-    async def run(self) -> None:
-        """
-        Fetches the order books from exchanges and stores them as timeseries data.
-        Also ensures basic playbooks exist for all symbols.
-        """
-        order_books = await self.fetch_order_books()
-
-        for symbol in self._symbols:
-            # Store orderbook data as timeseries for each exchange
-            for exchange in self._exchanges:
-                if exchange.id in order_books.exchanges and symbol in order_books.exchanges[exchange.id]:
-                    order_book = order_books.exchanges[exchange.id][symbol]
-                    
-                    # Extract orderbook metrics
-                    highest_bid = order_book.bids[0][0] if order_book.bids else 0.0
-                    bid_size = order_book.bids[0][1] if order_book.bids else 0.0
-                    lowest_ask = order_book.asks[0][0] if order_book.asks else 0.0
-                    ask_size = order_book.asks[0][1] if order_book.asks else 0.0
-                    
-                    # Convert timestamp to float
-                    timestamp = float(order_book.timestamp) / 1000.0 if order_book.timestamp else datetime.datetime.now().timestamp()
-                    
-                    # Store orderbook data as timeseries
-                    self._timeseries_repo.store_orderbook_data(
-                        exchange=exchange.id,
-                        symbol=symbol,
-                        timestamp=timestamp,
-                        highest_bid=highest_bid,
-                        bid_size=bid_size,
-                        lowest_ask=lowest_ask,
-                        ask_size=ask_size
-                    )
-            
-            # Ensure a basic playbook exists for the symbol
-            existing_playbook = self._playbook_repo.get(symbol, enrich_with_timeseries=False)
-            
-            if not existing_playbook:
-                # Create a new basic playbook
-                playbook = Playbook(id=str(uuid.uuid4()), symbol=symbol)
-                self._playbook_repo.store(playbook)
-
-
-    async def run_continuous(self) -> None:
-        """Run scanner continuously at specified intervals."""
-        exchange_names = ', '.join(exchange.id for exchange in self._exchanges)
-        print(f"📡 [Scanner] Started (interval: {settings.SCANNER_SCAN_INTERVAL}s)")
-        print(f"   Exchanges: {exchange_names}")
-        print(f"   Symbols: {', '.join(self._symbols)}")
-
-        try:
-            while True:
-                print(f"📡 [Scanner] Fetching order books...")
-                await self.run()
-                await asyncio.sleep(settings.SCANNER_SCAN_INTERVAL)
-        except KeyboardInterrupt:
-            print("\n⏹️  [Scanner] Stopped")
-        finally:
-            # Close all exchange connections
-            await self.close()
 
     async def _handle_websocket_stream(self, exchange: CustomExchangeAsync, symbol: str) -> None:
         """
         Handle WebSocket stream for a single exchange-symbol pair.
-        Continuously receives order book updates and stores them as playbooks.
+        Continuously receives order book updates.
         """
         adapter = exchange.websocket_adapter(symbol)
         
