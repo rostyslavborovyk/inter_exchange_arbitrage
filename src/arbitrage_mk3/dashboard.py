@@ -3,6 +3,7 @@ import datetime
 import threading
 import time
 import pandas as pd
+import numpy as np
 import matplotlib.pyplot as plt
 from ccxt.async_support import Exchange
 from matplotlib.widgets import Cursor
@@ -20,10 +21,12 @@ class RealTimeDashboard:
                  timeseries_repo: TimeseriesRepository,
                  symbol: str,
                  exchanges: list[Exchange],
-                 update_interval_ms: int = 100,
+                 update_interval_ms: int = 1000,
                  max_data_points: int = 1000,
                  price_range: tuple[float, float] = (100000, 120000),
-                 time_window_minutes: int = 1):
+                 time_window_minutes: int = 1,
+                 historical_refresh_seconds: int = 1,
+                 resample_rule: str = "1s"):
         """
         Initialize the real-time dashboard.
         
@@ -45,6 +48,9 @@ class RealTimeDashboard:
         self.max_data_points = max_data_points
         self.price_range = price_range
         self.time_window_minutes = time_window_minutes
+        self.historical_refresh_seconds = historical_refresh_seconds
+        # Normalize pandas offset alias to lowercase to avoid FutureWarning ('S' deprecated)
+        self.resample_rule = resample_rule.lower()
         
         # Data storage
         self.data_buffer: dict[str, list[tuple[datetime.datetime, float, float]]] = {}
@@ -60,10 +66,106 @@ class RealTimeDashboard:
         # Control flags
         self.running = False
         self.update_thread = None
+        self._last_historical_refresh: float = 0.0
         
         # Initialize data buffers
         for exchange in exchanges:
             self.data_buffer[exchange.id] = []
+
+    def _load_historical_window(self):
+        """Load the last N minutes of orderbook data from the timeseries repository and populate buffers.
+
+        The data are resampled to a common 1-second grid using forward fill so that
+        all exchanges share aligned timestamps for plotting and spread calculation.
+        """
+        print("load data window")
+        try:
+            # Use UTC consistently to avoid timezone-related misalignment
+            end_dt = datetime.datetime.utcnow()
+            start_dt = end_dt - datetime.timedelta(minutes=self.time_window_minutes)
+
+            # Common 1-second datetime index across the entire window (UTC naive)
+            common_index = pd.date_range(start=start_dt, end=end_dt, freq=self.resample_rule, tz='UTC').tz_convert(None)
+
+            for exchange in self.exchanges:
+                # Fetch ranges from TS for highest_bid and lowest_ask
+                start_ts = start_dt.timestamp()
+                end_ts = end_dt.timestamp()
+
+                bid_entries = self.timeseries_repo.get_timeseries_range(
+                    exchange=exchange,
+                    symbol=self.symbol,
+                    metric="highest_bid",
+                    start_time=start_ts,
+                    end_time=end_ts,
+                    count=10000,
+                )
+                ask_entries = self.timeseries_repo.get_timeseries_range(
+                    exchange=exchange,
+                    symbol=self.symbol,
+                    metric="lowest_ask",
+                    start_time=start_ts,
+                    end_time=end_ts,
+                    count=10000,
+                )
+
+                # Build pandas Series for resampling
+                if bid_entries:
+                    bid_series = pd.Series(
+                        data=[e.value for e in bid_entries],
+                        index=pd.to_datetime([e.timestamp for e in bid_entries], unit="s", utc=True).tz_convert(None),
+                        dtype=float,
+                    ).sort_index()
+                else:
+                    bid_series = pd.Series(dtype=float)
+
+                if ask_entries:
+                    ask_series = pd.Series(
+                        data=[e.value for e in ask_entries],
+                        index=pd.to_datetime([e.timestamp for e in ask_entries], unit="s", utc=True).tz_convert(None),
+                        dtype=float,
+                    ).sort_index()
+                else:
+                    ask_series = pd.Series(dtype=float)
+
+                # Resample to 1-second grid and forward fill
+                if not bid_series.empty:
+                    bid_series = bid_series.resample(self.resample_rule).ffill()
+                if not ask_series.empty:
+                    ask_series = ask_series.resample(self.resample_rule).ffill()
+
+                # Reindex to a shared common grid, forward filling again to keep alignment
+                if not bid_series.empty:
+                    bid_series = bid_series.reindex(common_index).ffill().bfill()
+                else:
+                    bid_series = pd.Series(index=common_index, dtype=float)
+
+                if not ask_series.empty:
+                    ask_series = ask_series.reindex(common_index).ffill().bfill()
+                else:
+                    ask_series = pd.Series(index=common_index, dtype=float)
+
+                # Combine and drop rows where both are NaN
+                df = pd.DataFrame({"bid": bid_series, "ask": ask_series})
+                df = df.dropna(how="all")
+
+                print(df)
+
+                # Convert to list of tuples for plotting buffer
+                buffer = []
+                for ts, row in df.iterrows():
+                    bid_val = row["bid"] if pd.notna(row["bid"]) else None
+                    ask_val = row["ask"] if pd.notna(row["ask"]) else None
+                    if bid_val is not None or ask_val is not None:
+                        buffer.append((ts.to_pydatetime(), float(bid_val) if bid_val is not None else None, float(ask_val) if ask_val is not None else None))
+
+                # Trim to max_data_points and store
+                if len(buffer) > self.max_data_points:
+                    buffer = buffer[-self.max_data_points:]
+                self.data_buffer[exchange] = buffer
+                print(f"[Dashboard] Loaded {len(buffer)} points for {exchange} in {self.time_window_minutes}m window")
+        except Exception as e:
+            print(f"Error loading historical window: {e}")
     
     def _get_latest_data(self) -> dict[str, LatestOrderbookData]:
         """Get latest orderbook data from all exchanges."""
@@ -196,8 +298,9 @@ class RealTimeDashboard:
                 if exchange in self.data_buffer and self.data_buffer[exchange]:
                     data = self.data_buffer[exchange]
                     timestamps = [point[0] for point in data]
-                    bids = [point[1] for point in data]
-                    asks = [point[2] for point in data]
+                    # Replace None with NaN so matplotlib draws gaps and we can ignore for ranges
+                    bids = [point[1] if point[1] is not None else np.nan for point in data]
+                    asks = [point[2] if point[2] is not None else np.nan for point in data]
                     
                     # Collect all prices for dynamic range calculation
                     all_prices.extend(bids)
@@ -212,8 +315,13 @@ class RealTimeDashboard:
 
                     # Update right-side current price labels
                     if exchange in self.exchange_price_texts:
-                        last_bid = bids[-1] if bids else None
-                        last_ask = asks[-1] if asks else None
+                        def _last_valid(values: list[float]) -> float | None:
+                            for v in reversed(values):
+                                if v is not None and not (isinstance(v, float) and np.isnan(v)):
+                                    return float(v)
+                            return None
+                        last_bid = _last_valid(bids)
+                        last_ask = _last_valid(asks)
                         bid_str = f"{last_bid:.6f}" if last_bid is not None else "—"
                         ask_str = f"{last_ask:.6f}" if last_ask is not None else "—"
                         self.exchange_price_texts[exchange].set_text(
@@ -238,8 +346,16 @@ class RealTimeDashboard:
                         # Simple alignment: use the shorter dataset
                         min_len = min(len(data1), len(data2))
                         if min_len > 0:
-                            timestamps = [data1[i][0] for i in range(min_len)]
-                            spreads = [data2[i][1] - data1[i][2] for i in range(min_len)]  # bid2 - ask1
+                            timestamps = []
+                            spreads = []
+                            for k in range(min_len):
+                                ts = data1[k][0]
+                                bid2 = data2[k][1]
+                                ask1 = data1[k][2]
+                                if bid2 is None or ask1 is None:
+                                    continue
+                                timestamps.append(ts)
+                                spreads.append(bid2 - ask1)  # bid2 - ask1
                             
                             spread_key = f'spread_{exchange1}_{exchange2}'
                             if spread_key in self.lines:
@@ -249,8 +365,14 @@ class RealTimeDashboard:
             for i, ax in enumerate(self.axes):
                 if i == 0:  # Main price plot - use dynamic price range
                     if all_prices:
-                        min_price = min(all_prices)
-                        max_price = max(all_prices)
+                        # Filter out NaNs
+                        numeric_prices = [p for p in all_prices if not (isinstance(p, float) and np.isnan(p))]
+                        if numeric_prices:
+                            min_price = min(numeric_prices)
+                            max_price = max(numeric_prices)
+                        else:
+                            min_price = self.price_range[0]
+                            max_price = self.price_range[1]
                         # Add some padding (1% on each side)
                         price_range = max_price - min_price
                         padding = price_range * 0.01
@@ -259,9 +381,9 @@ class RealTimeDashboard:
                         # Fallback to configured range if no data
                         ax.set_ylim(self.price_range[0], self.price_range[1])
 
-                    # Set time window for x-axis (and align spreads axis to match)
+                    # Set time window for x-axis (and align spreads axis to match) using UTC naive
                     if self.data_buffer and any(self.data_buffer.values()):
-                        current_time = datetime.datetime.now()
+                        current_time = datetime.datetime.utcnow()
                         start_time = current_time - datetime.timedelta(minutes=self.time_window_minutes)
                         ax.set_xlim(start_time, current_time)
                         # Keep arbitrage spreads x-axis aligned with the main plot
@@ -282,7 +404,11 @@ class RealTimeDashboard:
         """Background thread for updating data."""
         while self.running:
             try:
-                self._update_data_buffer()
+                # Periodically refresh the buffers from timeseries
+                now = time.time()
+                if now - self._last_historical_refresh >= self.historical_refresh_seconds:
+                    self._load_historical_window()
+                    self._last_historical_refresh = now
                 self._update_plots()
                 time.sleep(self.update_interval_ms / 1000.0)
             except Exception as e:
@@ -316,15 +442,19 @@ class RealTimeDashboard:
             
             if closest_data and min_distance < 60:  # Within 1 minute
                 timestamp, bid, ask = closest_data
+                bid_str = f"{bid:.6f}" if bid is not None else "—"
+                ask_str = f"{ask:.6f}" if ask is not None else "—"
+                spread_str = f"{(ask - bid):.6f}" if (bid is not None and ask is not None) else "—"
                 text = (
                     f'Time: {timestamp.strftime("%H:%M:%S")}\n'
                     f'Exchange: {closest_exchange.upper()}\n'
-                    f'Bid: {bid:.6f}\n'
-                    f'Ask: {ask:.6f}\n'
-                    f'Spread: {ask - bid:.6f}'
+                    f'Bid: {bid_str}\n'
+                    f'Ask: {ask_str}\n'
+                    f'Spread: {spread_str}'
                 )
                 
-                self.annotations['main'].xy = (timestamp, (bid + ask) / 2)
+                mid = (bid + ask) / 2 if (bid is not None and ask is not None) else (bid or ask)
+                self.annotations['main'].xy = (timestamp, mid)
                 self.annotations['main'].set_text(text)
                 self.annotations['main'].set_visible(True)
                 self.fig.canvas.draw_idle()
