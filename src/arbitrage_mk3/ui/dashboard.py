@@ -9,7 +9,7 @@ from matplotlib.widgets import Cursor
 
 from arbitrage_mk3.models import LatestOrderbookData
 from arbitrage_mk3.market_data.orderbook_repository import OrderbookRepository
-
+from arbitrage_mk3.strategy.analysis import get_analysis
 
 class RealTimeDashboard:
     """Real-time dashboard for monitoring arbitrage opportunities."""
@@ -101,8 +101,8 @@ class RealTimeDashboard:
     def _setup_plots(self):
         """Setup the matplotlib plots and axes."""
         # Create figure with subplots
-        self.fig, self.axes = plt.subplots(3, 1, figsize=(15, 12), height_ratios=[2, 1, 1])
-        ax_main, ax_spread, ax_pnl = self.axes
+        self.fig, self.axes = plt.subplots(2, 1, figsize=(15, 12), height_ratios=[2, 2])
+        ax_main, ax_spread = self.axes
 
         # Main price plot
         ax_main.set_title(f'{self.symbol.upper()} Real-time Price Comparison')
@@ -117,12 +117,6 @@ class RealTimeDashboard:
         ax_spread.set_ylabel('Spread')
         ax_spread.axhline(y=0, color='black', linestyle='--', alpha=0.5)
         ax_spread.grid(True, alpha=0.5)
-
-        # P&L plot
-        ax_pnl.set_title('Live P&L Tracking')
-        ax_pnl.set_xlabel('Time')
-        ax_pnl.set_ylabel('P&L')
-        ax_pnl.grid(True, alpha=0.5)
 
         # Initialize lines for each exchange
         colors = ['blue', 'red', 'green', 'orange', 'purple', 'brown']
@@ -157,6 +151,15 @@ class RealTimeDashboard:
         # Add legends
         ax_main.legend(bbox_to_anchor=(1.05, 1), loc='upper left')
         ax_spread.legend(bbox_to_anchor=(1.05, 1), loc='upper left')
+        
+        # Add analysis data display on the right side
+        self.analysis_text = ax_main.text(
+            1.02, 0.5,
+            "Analysis Statistics:\n\nLoading...",
+            transform=ax_main.transAxes,
+            ha='left', va='center', fontsize=9,
+            bbox=dict(boxstyle='round,pad=0.5', fc='lightblue', alpha=0.8)
+        )
 
         # Add annotations for real-time data display
         self.annotations['main'] = ax_main.annotate('', xy=(0, 0), xytext=(10, 10),
@@ -175,8 +178,8 @@ class RealTimeDashboard:
         cursor = Cursor(ax_main, useblit=True, color='red', linewidth=1)
 
         plt.tight_layout()
-        # Leave room on the right for exchange price labels
-        self.fig.subplots_adjust(right=0.60)
+        # Leave room on the right for exchange price labels and analysis data
+        self.fig.subplots_adjust(right=0.45)
 
     def _update_plots(self):
         """Update all plots with latest data."""
@@ -269,10 +272,34 @@ class RealTimeDashboard:
                     ax.relim()
                     ax.autoscale_view()
 
+            # Update analysis data display
+            self._update_analysis_display()
+            
             # Update the display
             self.fig.canvas.draw_idle()
         except Exception as e:
             print(f"Error updating plots: {e}")
+
+    def _update_analysis_display(self):
+        """Update the analysis data display on the right side."""
+        try:
+            # Get analysis data
+            analysis_data = get_analysis()
+            
+            # Format the analysis data for display using Pydantic model attributes
+            analysis_text = f"Analysis Statistics ({analysis_data.symbol.upper()} {analysis_data.from_exchange.upper()}→{analysis_data.to_exchange.upper()} Spread):\n\n"
+            analysis_text += f"Count: {analysis_data.count}\n"
+            analysis_text += f"Mean: {analysis_data.mean:.6f}\n"
+            analysis_text += f"Std: {analysis_data.std:.6f}\n"
+            analysis_text += f"Min: {analysis_data.min:.6f}\n"
+            analysis_text += f"Max: {analysis_data.max:.6f}\n"
+            analysis_text += f"Last Spread: {analysis_data.last_spread:.6f}\n"
+            
+            # Update the analysis text display
+            if hasattr(self, 'analysis_text'):
+                self.analysis_text.set_text(analysis_text)
+        except Exception as e:
+            print(f"Error updating analysis display: {e}")
 
     def _data_update_loop(self):
         """Background thread for updating data."""

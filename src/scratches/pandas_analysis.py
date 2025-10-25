@@ -7,6 +7,7 @@ import pandas as pd
 from arbitrage_mk3.core.di import Container
 
 import redis
+pd.set_option('display.max_columns', 100)
 
 r = redis.Redis(decode_responses=True)
 
@@ -37,13 +38,20 @@ def load_df() -> pd.DataFrame:
     # Fill empty spaces in time series data using interpolation
     # Forward fill first, then backward fill, then linear interpolation
     df = df.ffill()
+    
+    # Calculate spreads
+    # btc_htx_spread: HTX ask - Binance bid (arbitrage opportunity from Binance to HTX)
+    df['btc_htx_spread'] = df['timeseries:htx:BTC:lowest_ask'] - df['timeseries:binance:BTC:highest_bid']
+    
+    # htx_btc_spread: Binance ask - HTX bid (arbitrage opportunity from HTX to Binance)
+    df['htx_btc_spread'] = df['timeseries:binance:BTC:lowest_ask'] - df['timeseries:htx:BTC:highest_bid']
 
     return df
 
 async def main():
     # Define the time series keys to fetch
     df = load_df()
-    print(df.describe(percentiles=[i / 10 for i in range(1, 10)]))
+    print(df.describe())
 
 
 if __name__ == "__main__":
