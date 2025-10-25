@@ -128,7 +128,7 @@ class OrderbookCollectorWebSocket:
                             it += 1
                             
                             # Save data in batches
-                            if len(data) >= 10:
+                            if len(data) >= 5:
                                 self.save_to_file(exchange_name, adapter.get_pair_name(), data)
                                 data = []
                                 remaining = self._duration - (time.time() - self._start_time)
