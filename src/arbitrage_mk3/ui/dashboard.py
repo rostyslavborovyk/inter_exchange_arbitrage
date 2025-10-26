@@ -2,14 +2,21 @@
 import datetime
 import threading
 import time
+import json
 import pandas as pd
 import matplotlib.pyplot as plt
+import matplotlib.dates as mdates
+import numpy as np
 from ccxt.async_support import Exchange
 from matplotlib.widgets import Cursor
+import redis
+import asyncio
+from typing import Dict, List, Tuple, Any
 
 from arbitrage_mk3.models import LatestOrderbookData
 from arbitrage_mk3.market_data.orderbook_repository import OrderbookRepository
 from arbitrage_mk3.strategy.analysis import get_analysis
+from arbitrage_mk3.core.config import settings
 
 class RealTimeDashboard:
     """Real-time dashboard for monitoring arbitrage opportunities."""
@@ -45,6 +52,10 @@ class RealTimeDashboard:
         # Data storage
         self.data_buffer: dict[str, list[tuple[datetime.datetime, float, float]]] = {}
         # Format: {exchange: [(timestamp, bid, ask), ...]}
+        
+        # Signal storage for Redis signals
+        self.signal_buffer: list[dict[str, Any]] = []
+        # Format: [{"timestamp": datetime, "signal_data": {...}, "spread_value": float}, ...]
 
         # Matplotlib setup
         self.fig = None
@@ -56,10 +67,98 @@ class RealTimeDashboard:
         # Control flags
         self.running = False
         self.update_thread = None
+        
+        # Redis setup
+        self.redis_client = redis.Redis(
+            host=settings.REDIS_HOST,
+            port=settings.REDIS_PORT,
+            db=settings.REDIS_DB,
+            password=settings.REDIS_PASSWORD if settings.REDIS_PASSWORD else None,
+            decode_responses=True
+        )
+        self.redis_thread = None
 
         # Initialize data buffers
         for exchange in exchanges:
             self.data_buffer[exchange.id] = []
+    
+    def _redis_listener(self):
+        """Background thread for listening to Redis signals."""
+        print(f"🔊 Starting Redis listener on channel: {settings.REDIS_SIGNAL_CHANNEL}")
+        
+        try:
+            # Test Redis connection first
+            self.redis_client.ping()
+            print("✅ Redis connection successful")
+        except Exception as e:
+            print(f"❌ Redis connection failed: {e}")
+            return
+            
+        pubsub = self.redis_client.pubsub()
+        pubsub.subscribe(settings.REDIS_SIGNAL_CHANNEL)
+        print(f"📡 Subscribed to Redis channel: {settings.REDIS_SIGNAL_CHANNEL}")
+        
+        try:
+            for message in pubsub.listen():
+                print(f"🔍 Redis message received: {message['type']}")
+                if message['type'] == 'message' and self.running:
+                    try:
+                        signal_data = json.loads(message['data'])
+                        print(f"📡 Parsed signal data: {signal_data}")
+                        
+                        # Convert to timezone-naive datetime for consistency
+                        timestamp = datetime.datetime.fromisoformat(signal_data['timestamp'].replace('Z', '+00:00'))
+                        timestamp = timestamp.replace(tzinfo=datetime.UTC)  # Make timezone-naive
+                        
+                        # Calculate spread value for visualization
+                        spread_value = self._calculate_signal_spread(signal_data)
+                        print(f"📊 Calculated spread value: {spread_value}")
+                        
+                        # Store signal with metadata
+                        signal_entry = {
+                            "timestamp": timestamp,
+                            "signal_data": signal_data,
+                            "spread_value": spread_value
+                        }
+                        
+                        # Add to buffer and maintain size limit
+                        self.signal_buffer.append(signal_entry)
+                        if len(self.signal_buffer) > self.max_data_points:
+                            self.signal_buffer = self.signal_buffer[-self.max_data_points:]
+
+                        print(self.signal_buffer)
+                        print(f"📡 Signal stored in buffer. Total signals: {len(self.signal_buffer)}")
+                        print(f"📡 Signal: {signal_data['action']} - {signal_data['buy_exchange']} → {signal_data['sell_exchange']}")
+                        
+                    except (json.JSONDecodeError, KeyError, ValueError) as e:
+                        print(f"❌ Error processing Redis signal: {e}")
+                        print(f"❌ Raw message data: {message.get('data', 'No data')}")
+                        
+        except Exception as e:
+            print(f"❌ Redis listener error: {e}")
+        finally:
+            pubsub.close()
+            print("🔌 Redis listener closed")
+    
+    def _calculate_signal_spread(self, signal_data: dict) -> float:
+        """Calculate spread value for signal visualization."""
+        try:
+            # Get current spread data
+            latest_data = self._get_latest_data()
+            buy_exchange = signal_data.get('buy_exchange')
+            sell_exchange = signal_data.get('sell_exchange')
+            
+            if (buy_exchange in latest_data and sell_exchange in latest_data and
+                latest_data[buy_exchange].highest_bid and latest_data[sell_exchange].lowest_ask):
+                
+                # Calculate arbitrage spread: sell_exchange_bid - buy_exchange_ask
+                spread = latest_data[sell_exchange].highest_bid - latest_data[buy_exchange].lowest_ask
+                return spread
+                
+        except Exception as e:
+            print(f"Error calculating signal spread: {e}")
+            
+        return 0.0
 
     def _get_latest_data(self) -> dict[str, LatestOrderbookData]:
         """Get latest orderbook data from all exchanges."""
@@ -74,7 +173,7 @@ class RealTimeDashboard:
         """Update the data buffer with latest data from timeseries."""
         try:
             latest_data = self._get_latest_data()
-            current_time = datetime.datetime.now()
+            current_time = datetime.datetime.now(tz=datetime.UTC)
             cutoff_time = current_time - datetime.timedelta(minutes=self.time_window_minutes)
 
             for exchange, data in latest_data.items():
@@ -173,6 +272,12 @@ class RealTimeDashboard:
             bbox=dict(boxstyle='round,pad=0.5', fc='lightblue', alpha=0.8),
             fontsize=8)
         self.annotations['spread'].set_visible(False)
+        
+        # Initialize signal dots for spread plot
+        self.signal_dots = ax_spread.scatter([0], [0], c='red', s=50, alpha=0.8, 
+                                           label='Arbitrage Signals', zorder=5)
+        self.signal_dots.set_offsets(np.array([]).reshape(0, 2))  # Clear initial data
+        self.signal_dot_data = []  # Store (timestamp, spread_value, signal_data) tuples
 
         # Add cursor for interactive data inspection
         cursor = Cursor(ax_main, useblit=True, color='red', linewidth=1)
@@ -260,7 +365,7 @@ class RealTimeDashboard:
 
                     # Set time window for x-axis (and align spreads axis to match)
                     if self.data_buffer and any(self.data_buffer.values()):
-                        current_time = datetime.datetime.now()
+                        current_time = datetime.datetime.now(tz=datetime.UTC)
                         start_time = current_time - datetime.timedelta(minutes=self.time_window_minutes)
                         ax.set_xlim(start_time, current_time)
                         # Keep arbitrage spreads x-axis aligned with the main plot
@@ -272,6 +377,9 @@ class RealTimeDashboard:
                     ax.relim()
                     ax.autoscale_view()
 
+            # Update signal dots
+            self._update_signal_dots()
+            
             # Update analysis data display
             self._update_analysis_display()
             
@@ -279,6 +387,81 @@ class RealTimeDashboard:
             self.fig.canvas.draw_idle()
         except Exception as e:
             print(f"Error updating plots: {e}")
+
+    def _update_signal_dots(self):
+        """Update signal dots on the spread plot."""
+        try:
+            print(f"🔍 Updating signal dots. Buffer size: {len(self.signal_buffer)}")
+            
+            if not self.signal_buffer:
+                print("📊 No signals in buffer, clearing dots")
+                self.signal_dots.set_offsets(np.array([]).reshape(0, 2))
+                self.signal_dot_data = []
+                return
+                
+            # Filter signals within time window
+            current_time = datetime.datetime.now(tz=datetime.UTC)
+            cutoff_time = current_time - datetime.timedelta(minutes=self.time_window_minutes)
+            
+            # Get signals within time window
+            recent_signals = [
+                signal for signal in self.signal_buffer 
+                if cutoff_time <= signal["timestamp"] <= current_time
+            ]
+            
+            print(f"📊 Recent signals within {self.time_window_minutes}min: {len(recent_signals)}")
+            
+            if recent_signals:
+                timestamps = [signal["timestamp"] for signal in recent_signals]
+                spread_values = [signal["spread_value"] for signal in recent_signals]
+                
+
+                # Convert timestamps to matplotlib date numbers
+                date_numbers = [mdates.date2num(ts) for ts in timestamps]
+                
+                # Update scatter plot data - convert to numpy array format
+                offsets = np.array([
+                    [date_num, spread_val] 
+                    for date_num, spread_val in zip(date_numbers, spread_values)
+                ])
+                print(f"📊 Setting scatter plot offsets: {offsets}")
+                print(f"📊 Offset shape: {offsets.shape}")
+                
+                # Check if scatter plot object exists and is valid
+                if hasattr(self, 'signal_dots') and self.signal_dots is not None:
+                    self.signal_dots.set_offsets(offsets)
+
+                    # Check axis ranges
+                    ax_spread = self.axes[1]
+                    xlim = ax_spread.get_xlim()
+                    ylim = ax_spread.get_ylim()
+
+                    # Check if our signal is within the visible range
+                    for i, (date_num, spread_val) in enumerate(zip(date_numbers, spread_values)):
+                        x_in_range = xlim[0] <= date_num <= xlim[1]
+                        y_in_range = ylim[0] <= spread_val <= ylim[1]
+
+                    # Force a redraw
+                    self.fig.canvas.draw_idle()
+                    print(f"📊 Canvas redraw triggered")
+                else:
+                    print(f"❌ Signal dots scatter plot object not found or invalid")
+                
+                # Store signal data for hover functionality
+                self.signal_dot_data = [
+                    (ts, spread_val, signal["signal_data"]) 
+                    for ts, spread_val, signal in zip(timestamps, spread_values, recent_signals)
+                ]
+            else:
+                # Clear dots if no recent signals
+                print("📊 No recent signals, clearing dots")
+                self.signal_dots.set_offsets(np.array([]).reshape(0, 2))
+                self.signal_dot_data = []
+                
+        except Exception as e:
+            print(f"❌ Error updating signal dots: {e}")
+            import traceback
+            traceback.print_exc()
 
     def _update_analysis_display(self):
         """Update the analysis data display on the right side."""
@@ -314,43 +497,82 @@ class RealTimeDashboard:
 
     def _on_hover(self, event):
         """Handle mouse hover events for data inspection."""
-        if event.inaxes != self.axes[0] or event.xdata is None:
-            self.annotations['main'].set_visible(False)
+        # Hide all annotations first
+        self.annotations['main'].set_visible(False)
+        self.annotations['spread'].set_visible(False)
+        
+        if event.xdata is None or event.ydata is None:
             self.fig.canvas.draw_idle()
             return
 
-        # Find the closest timestamp
         try:
             hover_time = pd.to_datetime(event.xdata, unit='D', origin='unix')
+            
+            # Check if hovering over spread plot (for signal dots)
+            if event.inaxes == self.axes[1]:
+                # Check for signal dots
+                min_distance = float('inf')
+                closest_signal = None
+                
+                for timestamp, spread_val, signal_data in self.signal_dot_data:
+                    time_distance = abs((timestamp - hover_time).total_seconds())
+                    y_distance = abs(event.ydata - spread_val)
+                    
+                    # Check if mouse is close to the dot (within reasonable distance)
+                    if time_distance < 30 and y_distance < 100:  # Within 30 seconds and 100 units
+                        total_distance = (time_distance ** 2 + y_distance ** 2) ** 0.5
+                        if total_distance < min_distance:
+                            min_distance = total_distance
+                            closest_signal = (timestamp, spread_val, signal_data)
+                
+                if closest_signal:
+                    timestamp, spread_val, signal_data = closest_signal
+                    text = (
+                        f'Signal Time: {timestamp.strftime("%H:%M:%S")}\n'
+                        f'Strategy: {signal_data.get("strategy", "N/A")}\n'
+                        f'Action: {signal_data.get("action", "N/A")}\n'
+                        f'Buy: {signal_data.get("buy_exchange", "N/A").upper()}\n'
+                        f'Sell: {signal_data.get("sell_exchange", "N/A").upper()}\n'
+                        f'Spread: {spread_val:.6f}'
+                    )
+                    
+                    self.annotations['spread'].xy = (timestamp, spread_val)
+                    self.annotations['spread'].set_text(text)
+                    self.annotations['spread'].set_visible(True)
+                    self.fig.canvas.draw_idle()
+                    return
+            
+            # Check main plot for price data
+            elif event.inaxes == self.axes[0]:
+                # Find closest data point
+                min_distance = float('inf')
+                closest_data = None
+                closest_exchange = None
 
-            # Find closest data point
-            min_distance = float('inf')
-            closest_data = None
-            closest_exchange = None
+                for exchange in self.exchanges:
+                    if exchange in self.data_buffer and self.data_buffer[exchange]:
+                        for timestamp, bid, ask in self.data_buffer[exchange]:
+                            distance = abs((timestamp - hover_time).total_seconds())
+                            if distance < min_distance:
+                                min_distance = distance
+                                closest_data = (timestamp, bid, ask)
+                                closest_exchange = exchange
 
-            for exchange in self.exchanges:
-                if exchange in self.data_buffer and self.data_buffer[exchange]:
-                    for timestamp, bid, ask in self.data_buffer[exchange]:
-                        distance = abs((timestamp - hover_time).total_seconds())
-                        if distance < min_distance:
-                            min_distance = distance
-                            closest_data = (timestamp, bid, ask)
-                            closest_exchange = exchange
+                if closest_data and min_distance < 60:  # Within 1 minute
+                    timestamp, bid, ask = closest_data
+                    text = (
+                        f'Time: {timestamp.strftime("%H:%M:%S")}\n'
+                        f'Exchange: {closest_exchange.upper()}\n'
+                        f'Bid: {bid:.6f}\n'
+                        f'Ask: {ask:.6f}\n'
+                        f'Spread: {ask - bid:.6f}'
+                    )
 
-            if closest_data and min_distance < 60:  # Within 1 minute
-                timestamp, bid, ask = closest_data
-                text = (
-                    f'Time: {timestamp.strftime("%H:%M:%S")}\n'
-                    f'Exchange: {closest_exchange.upper()}\n'
-                    f'Bid: {bid:.6f}\n'
-                    f'Ask: {ask:.6f}\n'
-                    f'Spread: {ask - bid:.6f}'
-                )
-
-                self.annotations['main'].xy = (timestamp, (bid + ask) / 2)
-                self.annotations['main'].set_text(text)
-                self.annotations['main'].set_visible(True)
-                self.fig.canvas.draw_idle()
+                    self.annotations['main'].xy = (timestamp, (bid + ask) / 2)
+                    self.annotations['main'].set_text(text)
+                    self.annotations['main'].set_visible(True)
+                    self.fig.canvas.draw_idle()
+                    
         except Exception:
             pass
     
@@ -373,6 +595,10 @@ class RealTimeDashboard:
         self.update_thread = threading.Thread(target=self._data_update_loop, daemon=True)
         self.update_thread.start()
         
+        # Start Redis listener thread
+        self.redis_thread = threading.Thread(target=self._redis_listener, daemon=True)
+        self.redis_thread.start()
+        
         # Connect hover event
         self.fig.canvas.mpl_connect('motion_notify_event', self._on_hover)
         
@@ -389,6 +615,9 @@ class RealTimeDashboard:
         
         if self.update_thread:
             self.update_thread.join(timeout=2)
+            
+        if self.redis_thread:
+            self.redis_thread.join(timeout=2)
         
         if self.fig:
             plt.close(self.fig)

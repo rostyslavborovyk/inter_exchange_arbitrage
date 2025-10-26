@@ -22,7 +22,7 @@ def load_df() -> pd.DataFrame:
     ]
 
     # Fetch data for all time series
-    from_time = datetime.datetime.now(tz=datetime.UTC) - timedelta(minutes=10)
+    from_time = datetime.datetime.now(tz=datetime.UTC) - timedelta(minutes=1)
     # Convert to milliseconds for Redis TimeSeries
     from_timestamp_ms = int(from_time.timestamp() * 1000)
     all_data = {}
