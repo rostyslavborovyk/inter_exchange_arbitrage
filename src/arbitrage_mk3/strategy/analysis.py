@@ -65,7 +65,7 @@ def run_continuous_analysis() -> None:
     while True:
         i += 1
         data = get_analysis()
-        threshold = data.std * 3
+        threshold = data.std * 2
         if abs(data.last_spread - data.mean) > threshold:
             print("============= Found entrypoint =============")
             print(data.last_spread - data.mean)
@@ -76,8 +76,7 @@ def run_continuous_analysis() -> None:
             f"Last spread - mean: {data.last_spread - data.mean:.3f} "
             f"Threshold: {threshold:.3f} "
         )
-        time.sleep(0.1)
 
 
 if __name__ == '__main__':
-    get_analysis()
+    run_continuous_analysis()
