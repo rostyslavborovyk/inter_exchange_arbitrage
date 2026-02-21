@@ -1,4 +1,3 @@
-"""Real-time dashboard for monitoring arbitrage opportunities ."""
 import datetime
 import threading
 import time
@@ -10,8 +9,7 @@ import numpy as np
 from ccxt.async_support import Exchange
 from matplotlib.widgets import Cursor
 import redis
-import asyncio
-from typing import Dict, List, Tuple, Any
+from typing import Any
 
 from arbitrage_mk3.models import LatestOrderbookData
 from arbitrage_mk3.market_data.orderbook_repository import OrderbookRepository
@@ -23,10 +21,9 @@ class RealTimeDashboard:
 
     def __init__(self,
                  orderbook_repo: OrderbookRepository,
-                 symbol: str,
                  exchanges: list[Exchange],
                  update_interval_ms: int = 100,
-                 max_data_points: int = 1000,
+                 max_data_points: int = 5000,
                  price_range: tuple[float, float] = (100000, 120000),
                  time_window_minutes: int = 1):
         """
@@ -42,7 +39,7 @@ class RealTimeDashboard:
             time_window_minutes: Time window in minutes to display (default: 1 minute)
         """
         self.orderbook_repo = orderbook_repo
-        self.symbol = symbol
+        self.symbol = settings.DASHBOARD_SYMBOL
         self.exchanges = [e.id for e in exchanges]
         self.update_interval_ms = update_interval_ms
         self.max_data_points = max_data_points
@@ -62,7 +59,7 @@ class RealTimeDashboard:
         self.axes = None
         self.lines = {}
         self.annotations = {}
-        self.exchange_price_texts: dict[str, any] = {}
+        self.widgets = {}
 
         # Control flags
         self.running = False
@@ -113,7 +110,10 @@ class RealTimeDashboard:
                         # Calculate spread value for visualization
                         spread_value = self._calculate_signal_spread(signal_data)
                         print(f"📊 Calculated spread value: {spread_value}")
-                        
+
+                        if signal_data["buy_exchange"] == "binance":
+                            spread_value = -spread_value
+
                         # Store signal with metadata
                         signal_entry = {
                             "timestamp": timestamp,
@@ -199,9 +199,14 @@ class RealTimeDashboard:
 
     def _setup_plots(self):
         """Setup the matplotlib plots and axes."""
-        # Create figure with subplots
-        self.fig, self.axes = plt.subplots(2, 1, figsize=(15, 12), height_ratios=[2, 2])
-        ax_main, ax_spread = self.axes
+        # Create figure with subplots - 75% width for plots, 25% for widgets
+        self.fig = plt.figure(figsize=(20, 12))
+        
+        # Create main plot area (75% width)
+        self.axes = []
+        ax_main = plt.subplot2grid((2, 4), (0, 0), colspan=3, rowspan=1)
+        ax_spread = plt.subplot2grid((2, 4), (1, 0), colspan=3, rowspan=1)
+        self.axes = [ax_main, ax_spread]
 
         # Main price plot
         ax_main.set_title(f'{self.symbol.upper()} Real-time Price Comparison')
@@ -236,29 +241,13 @@ class RealTimeDashboard:
                         label=f'{other_exchange.upper()} → {exchange.upper()}',
                         color=color, alpha=0.7, linewidth=1)[0]
 
-            # Right-side labels for current bid/ask per exchange (stacked in one column)
-            y_pos = 0.98 - i * 0.18
-            text_color = self.lines[f'{exchange}_bid'].get_color()
-            self.exchange_price_texts[exchange] = ax_main.text(
-                1.30, y_pos,
-                f"{exchange.upper()}\nBid: —\nAsk: —",
-                transform=ax_main.transAxes,
-                ha='left', va='top', fontsize=9, color=text_color,
-                bbox=dict(boxstyle='round,pad=0.3', fc='white', alpha=0.8)
-            )
 
         # Add legends
-        ax_main.legend(bbox_to_anchor=(1.05, 1), loc='upper left')
-        ax_spread.legend(bbox_to_anchor=(1.05, 1), loc='upper left')
+        ax_main.legend(loc='upper right')
+        ax_spread.legend(loc='upper right')
         
-        # Add analysis data display on the right side
-        self.analysis_text = ax_main.text(
-            1.02, 0.5,
-            "Analysis Statistics:\n\nLoading...",
-            transform=ax_main.transAxes,
-            ha='left', va='center', fontsize=9,
-            bbox=dict(boxstyle='round,pad=0.5', fc='lightblue', alpha=0.8)
-        )
+        # Create right-side widget area
+        self._setup_right_widgets()
 
         # Add annotations for real-time data display
         self.annotations['main'] = ax_main.annotate('', xy=(0, 0), xytext=(10, 10),
@@ -273,18 +262,63 @@ class RealTimeDashboard:
             fontsize=8)
         self.annotations['spread'].set_visible(False)
         
-        # Initialize signal dots for spread plot
-        self.signal_dots = ax_spread.scatter([0], [0], c='red', s=50, alpha=0.8, 
-                                           label='Arbitrage Signals', zorder=5)
-        self.signal_dots.set_offsets(np.array([]).reshape(0, 2))  # Clear initial data
+        # Initialize signal dots for spread plot - we'll create individual scatter plots for each exchange pair
+        self.signal_dots = {}  # Dictionary to store scatter plots for different exchange pairs
         self.signal_dot_data = []  # Store (timestamp, spread_value, signal_data) tuples
+        
+        # Define colors for different exchange pairs
+        self.exchange_pair_colors = {
+            ('binance', 'htx'): 'green',
+            ('htx', 'binance'): 'orange',
+            ('binance', 'bybit'): 'lime',
+            ('bybit', 'binance'): 'yellow',
+            ('htx', 'bybit'): 'cyan',
+            ('bybit', 'htx'): 'magenta'
+        }
+        
+        # Create scatter plots for each exchange pair
+        for (buy_exchange, sell_exchange), color in self.exchange_pair_colors.items():
+            scatter = ax_spread.scatter([], [], c=color, s=50, alpha=0.8, 
+                                      label=f'{buy_exchange.upper()} → {sell_exchange.upper()}', 
+                                      zorder=5)
+            self.signal_dots[(buy_exchange, sell_exchange)] = scatter
 
         # Add cursor for interactive data inspection
         cursor = Cursor(ax_main, useblit=True, color='red', linewidth=1)
 
         plt.tight_layout()
-        # Leave room on the right for exchange price labels and analysis data
-        self.fig.subplots_adjust(right=0.45)
+
+    def _setup_right_widgets(self):
+        """Setup the right-side widget area with signal list and analysis."""
+        # Create text widgets for the right side
+        self.widgets = {}
+        
+        # Analysis Statistics Widget (top right)
+        self.widgets['analysis'] = self.fig.text(
+            0.78, 0.75,  # Position: x=78% of figure width, y=75% of figure height
+            "Analysis Statistics:\n\nLoading...",
+            fontsize=10,
+            ha='left', va='top',
+            bbox=dict(boxstyle='round,pad=0.5', fc='lightblue', alpha=0.8)
+        )
+        
+        # Signal List Widget (bottom right)
+        self.widgets['signals'] = self.fig.text(
+            0.78, 0.25,  # Position: x=78% of figure width, y=25% of figure height
+            "Recent Signals:\n\nNo signals received",
+            fontsize=9,
+            ha='left', va='top',
+            bbox=dict(boxstyle='round,pad=0.5', fc='lightyellow', alpha=0.8)
+        )
+        
+        # Exchange Prices Widget (middle right)
+        self.widgets['prices'] = self.fig.text(
+            0.78, 0.50,  # Position: x=78% of figure width, y=50% of figure height
+            "Current Prices:\n\nLoading...",
+            fontsize=9,
+            ha='left', va='top',
+            bbox=dict(boxstyle='round,pad=0.5', fc='lightgreen', alpha=0.8)
+        )
 
     def _update_plots(self):
         """Update all plots with latest data."""
@@ -313,16 +347,6 @@ class RealTimeDashboard:
                     # Update ask line
                     if f'{exchange}_ask' in self.lines:
                         self.lines[f'{exchange}_ask'].set_data(timestamps, asks)
-
-                    # Update right-side current price labels
-                    if exchange in self.exchange_price_texts:
-                        last_bid = bids[-1] if bids else None
-                        last_ask = asks[-1] if asks else None
-                        bid_str = f"{last_bid:.6f}" if last_bid is not None else "—"
-                        ask_str = f"{last_ask:.6f}" if last_ask is not None else "—"
-                        self.exchange_price_texts[exchange].set_text(
-                            f"{exchange.upper()}\nBid: {bid_str}\nAsk: {ask_str}"
-                        )
 
             # Update spread plot
             ax_spread = self.axes[1]
@@ -380,8 +404,10 @@ class RealTimeDashboard:
             # Update signal dots
             self._update_signal_dots()
             
-            # Update analysis data display
+            # Update all widgets
             self._update_analysis_display()
+            self._update_signal_list()
+            self._update_price_display()
             
             # Update the display
             self.fig.canvas.draw_idle()
@@ -395,7 +421,9 @@ class RealTimeDashboard:
             
             if not self.signal_buffer:
                 print("📊 No signals in buffer, clearing dots")
-                self.signal_dots.set_offsets(np.array([]).reshape(0, 2))
+                # Clear all existing dots first
+                for scatter in self.signal_dots.values():
+                    scatter.set_offsets(np.array([]).reshape(0, 2))
                 self.signal_dot_data = []
                 return
                 
@@ -412,50 +440,51 @@ class RealTimeDashboard:
             print(f"📊 Recent signals within {self.time_window_minutes}min: {len(recent_signals)}")
             
             if recent_signals:
-                timestamps = [signal["timestamp"] for signal in recent_signals]
-                spread_values = [signal["spread_value"] for signal in recent_signals]
+                # Group signals by exchange pair
+                signals_by_pair = {}
+                for signal in recent_signals:
+                    signal_data = signal["signal_data"]
+                    buy_exchange = signal_data.get('buy_exchange')
+                    sell_exchange = signal_data.get('sell_exchange')
+                    pair = (buy_exchange, sell_exchange)
+                    
+                    if pair not in signals_by_pair:
+                        signals_by_pair[pair] = []
+                    signals_by_pair[pair].append(signal)
                 
-
-                # Convert timestamps to matplotlib date numbers
-                date_numbers = [mdates.date2num(ts) for ts in timestamps]
-                
-                # Update scatter plot data - convert to numpy array format
-                offsets = np.array([
-                    [date_num, spread_val] 
-                    for date_num, spread_val in zip(date_numbers, spread_values)
-                ])
-                print(f"📊 Setting scatter plot offsets: {offsets}")
-                print(f"📊 Offset shape: {offsets.shape}")
-                
-                # Check if scatter plot object exists and is valid
-                if hasattr(self, 'signal_dots') and self.signal_dots is not None:
-                    self.signal_dots.set_offsets(offsets)
-
-                    # Check axis ranges
-                    ax_spread = self.axes[1]
-                    xlim = ax_spread.get_xlim()
-                    ylim = ax_spread.get_ylim()
-
-                    # Check if our signal is within the visible range
-                    for i, (date_num, spread_val) in enumerate(zip(date_numbers, spread_values)):
-                        x_in_range = xlim[0] <= date_num <= xlim[1]
-                        y_in_range = ylim[0] <= spread_val <= ylim[1]
-
-                    # Force a redraw
-                    self.fig.canvas.draw_idle()
-                    print(f"📊 Canvas redraw triggered")
-                else:
-                    print(f"❌ Signal dots scatter plot object not found or invalid")
+                # Update each exchange pair's scatter plot
+                for (buy_exchange, sell_exchange), signals in signals_by_pair.items():
+                    if (buy_exchange, sell_exchange) in self.signal_dots:
+                        timestamps = [signal["timestamp"] for signal in signals]
+                        spread_values = [signal["spread_value"] for signal in signals]
+                        
+                        # Convert timestamps to matplotlib date numbers
+                        date_numbers = [mdates.date2num(ts) for ts in timestamps]
+                        
+                        # Create offsets for this exchange pair
+                        offsets = np.array([
+                            [date_num, spread_val] 
+                            for date_num, spread_val in zip(date_numbers, spread_values)
+                        ])
+                        
+                        # Update the scatter plot for this exchange pair
+                        self.signal_dots[(buy_exchange, sell_exchange)].set_offsets(offsets)
+                        print(f"📊 Updated {buy_exchange}→{sell_exchange}: {len(signals)} signals")
                 
                 # Store signal data for hover functionality
                 self.signal_dot_data = [
-                    (ts, spread_val, signal["signal_data"]) 
-                    for ts, spread_val, signal in zip(timestamps, spread_values, recent_signals)
+                    (signal["timestamp"], signal["spread_value"], signal["signal_data"]) 
+                    for signal in recent_signals
                 ]
+                
+                # Force a redraw
+                self.fig.canvas.draw_idle()
+                print(f"📊 Canvas redraw triggered")
             else:
                 # Clear dots if no recent signals
                 print("📊 No recent signals, clearing dots")
-                self.signal_dots.set_offsets(np.array([]).reshape(0, 2))
+                for scatter in self.signal_dots.values():
+                    scatter.set_offsets(np.array([]).reshape(0, 2))
                 self.signal_dot_data = []
                 
         except Exception as e:
@@ -464,10 +493,10 @@ class RealTimeDashboard:
             traceback.print_exc()
 
     def _update_analysis_display(self):
-        """Update the analysis data display on the right side."""
+        """Update the analysis data display widget."""
         try:
             # Get analysis data
-            analysis_data = get_analysis()
+            analysis_data = get_analysis(self.symbol)
             
             # Format the analysis data for display using Pydantic model attributes
             analysis_text = f"Analysis Statistics ({analysis_data.symbol.upper()} {analysis_data.from_exchange.upper()}→{analysis_data.to_exchange.upper()} Spread):\n\n"
@@ -478,11 +507,59 @@ class RealTimeDashboard:
             analysis_text += f"Max: {analysis_data.max:.6f}\n"
             analysis_text += f"Last Spread: {analysis_data.last_spread:.6f}\n"
             
-            # Update the analysis text display
-            if hasattr(self, 'analysis_text'):
-                self.analysis_text.set_text(analysis_text)
+            # Update the analysis widget
+            if 'analysis' in self.widgets:
+                self.widgets['analysis'].set_text(analysis_text)
         except Exception as e:
             print(f"Error updating analysis display: {e}")
+
+    def _update_signal_list(self):
+        """Update the signal list widget."""
+        try:
+            if not self.signal_buffer:
+                signal_text = "Recent Signals:\n\nNo signals received"
+            else:
+                # Get the most recent signals (last 10)
+                recent_signals = self.signal_buffer[-10:]
+                signal_text = f"Recent Signals ({len(self.signal_buffer)} total):\n\n"
+                
+                for i, signal in enumerate(reversed(recent_signals)):
+                    timestamp = signal["timestamp"].strftime("%H:%M:%S")
+                    signal_data = signal["signal_data"]
+                    spread_val = signal["spread_value"]
+                    
+                    signal_text += f"{i+1}. {timestamp}\n"
+                    signal_text += f"   {signal_data['buy_exchange'].upper()} → {signal_data['sell_exchange'].upper()}\n"
+                    signal_text += f"   Spread: {spread_val:.6f}\n\n"
+            
+            # Update the signal widget
+            if 'signals' in self.widgets:
+                self.widgets['signals'].set_text(signal_text)
+        except Exception as e:
+            print(f"Error updating signal list: {e}")
+
+    def _update_price_display(self):
+        """Update the current prices widget."""
+        try:
+            latest_data = self._get_latest_data()
+            
+            if not latest_data:
+                price_text = "Current Prices:\n\nNo data available"
+            else:
+                price_text = "Current Prices:\n\n"
+                
+                for exchange, data in latest_data.items():
+                    if data.highest_bid and data.lowest_ask:
+                        price_text += f"{exchange.upper()}:\n"
+                        price_text += f"  Bid: {data.highest_bid:.6f}\n"
+                        price_text += f"  Ask: {data.lowest_ask:.6f}\n"
+                        price_text += f"  Spread: {data.lowest_ask - data.highest_bid:.6f}\n\n"
+            
+            # Update the price widget
+            if 'prices' in self.widgets:
+                self.widgets['prices'].set_text(price_text)
+        except Exception as e:
+            print(f"Error updating price display: {e}")
 
     def _data_update_loop(self):
         """Background thread for updating data."""

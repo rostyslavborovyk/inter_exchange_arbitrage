@@ -1,5 +1,6 @@
 from dependency_injector import containers, providers
 
+from arbitrage_mk3.core.config import settings
 from arbitrage_mk3.ui.dashboard import RealTimeDashboard
 from arbitrage_mk3.market_data.exchanges import CustomBinanceAsync, CustomHTXAsync
 from arbitrage_mk3.market_data.scanner import Scanner
@@ -22,10 +23,9 @@ class Container(containers.DeclarativeContainer):
     strategist = providers.Singleton(Strategist, orderbook_repo=orderbook_repo, exchanges=exchanges)
     dashboard = providers.Singleton(RealTimeDashboard,
         orderbook_repo=orderbook_repo,
-        symbol="BTC",
         exchanges=exchanges,
         update_interval_ms=100,
         price_range=(109000, 111000),  # Updated to be closer to current BTC prices
-        time_window_minutes=1,
+        time_window_minutes=settings.ARBITRAGE_WINDOW_M,
     )
 

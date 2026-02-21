@@ -1,6 +1,0 @@
-Analyse the logic of @analyse.py 
-
-I want to be able to plot the data from playbook and latest data on a graph and 
-update it in real time, in the same way it works in @analyse.py  
-The update should be done once every 100ms. Use uPlot library for charts. 
-Use fastapi and uvicorn to fetch the data from redis and serve it via websockets.

@@ -1,11 +1,11 @@
 import datetime
-import time
 from datetime import timedelta
 
 import pandas as pd
 
 import redis
 
+from arbitrage_mk3.core.config import settings
 from arbitrage_mk3.strategy.models import OrderbookSpreadAnalysisData
 
 pd.set_option('display.max_columns', 100)
@@ -13,16 +13,16 @@ pd.set_option('display.max_columns', 100)
 r = redis.Redis(decode_responses=True)
 
 
-def load_df() -> pd.DataFrame:
+def load_df(symbol: str) -> pd.DataFrame:
     time_series_keys = [
-        'timeseries:binance:BTC:lowest_ask',
-        'timeseries:binance:BTC:highest_bid',
-        'timeseries:htx:BTC:lowest_ask',
-        'timeseries:htx:BTC:highest_bid'
+        f'timeseries:binance:{symbol}:lowest_ask',
+        f'timeseries:binance:{symbol}:highest_bid',
+        f'timeseries:htx:{symbol}:lowest_ask',
+        f'timeseries:htx:{symbol}:highest_bid'
     ]
 
     # Fetch data for all time series
-    from_time = datetime.datetime.now(tz=datetime.UTC) - timedelta(minutes=1)
+    from_time = datetime.datetime.now(tz=datetime.UTC) - timedelta(minutes=settings.ARBITRAGE_WINDOW_M)
     # Convert to milliseconds for Redis TimeSeries
     from_timestamp_ms = int(from_time.timestamp() * 1000)
     all_data = {}
@@ -42,20 +42,20 @@ def load_df() -> pd.DataFrame:
     df = df.ffill()
 
     # Calculate spreads
-    df['htx_binance_spread'] = df['timeseries:htx:BTC:lowest_ask'] - df['timeseries:binance:BTC:highest_bid']
+    df['htx_binance_spread'] = df[f'timeseries:htx:{symbol}:lowest_ask'] - df[f'timeseries:binance:{symbol}:highest_bid']
 
-    df['binance_htx_spread'] = df['timeseries:binance:BTC:lowest_ask'] - df['timeseries:htx:BTC:highest_bid']
+    df['binance_htx_spread'] = df[f'timeseries:binance:{symbol}:lowest_ask'] - df[f'timeseries:htx:{symbol}:highest_bid']
 
     return df
 
 
-def get_analysis() -> OrderbookSpreadAnalysisData:
+def get_analysis(symbol: str) -> OrderbookSpreadAnalysisData:
     # Define the time series keys to fetch
-    df = load_df()
+    df = load_df(symbol)
     data = {k: float(v) for k, v in dict(df.describe()["binance_htx_spread"]).items()}
     data["last_spread"] = df["binance_htx_spread"].iloc[-1]
 
-    data["symbol"] = "btc"
+    data["symbol"] = symbol
     data["from_exchange"] = "binance"
     data["to_exchange"] = "htx"
     return OrderbookSpreadAnalysisData.model_validate(data)
@@ -64,7 +64,7 @@ def run_continuous_analysis() -> None:
     i = 0
     while True:
         i += 1
-        data = get_analysis()
+        data = get_analysis("BTC")
         threshold = data.std * 2
         if abs(data.last_spread - data.mean) > threshold:
             print("============= Found entrypoint =============")

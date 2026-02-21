@@ -333,18 +333,18 @@ class Strategist:
         Returns:
             List of tuples containing (symbol, strategy) for each analyzed playbook
         """
-        symbols = await asyncio.to_thread(self._playbook_repo.get_all_symbols)
+        symbols = await asyncio.to_thread(self._orderbook_repo.get_all_symbols)
         results = []
 
         for symbol in symbols:
             # Fetch the playbook (do not enrich here; we read TS directly)
-            playbook = await asyncio.to_thread(self._playbook_repo.get, symbol, False)
+            playbook = await asyncio.to_thread(self._orderbook_repo.get, symbol, False)
             if playbook:
                 strategy = await self._analyze_playbook(playbook)
 
                 # Update the playbook with the new strategy
                 playbook.strategy = strategy
-                await asyncio.to_thread(self._playbook_repo.store, playbook)
+                await asyncio.to_thread(self._orderbook_repo.store, playbook)
 
                 results.append((symbol, strategy))
 
